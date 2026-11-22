@@ -6,10 +6,13 @@ import hashlib
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import tempfile
 from functools import partial
 from pathlib import Path
+
+import httpx
 
 from tests.firmware.run import run
 from tests.fixtures.rfb_server import Fixture
@@ -185,6 +188,23 @@ async def configure_guest(directory, username, password, cert_port, relay_port):
         await writer.wait_closed()
 
 
+async def wait_redfish(ca: Path):
+    tls = ssl.create_default_context(cafile=str(ca))
+    url = f"https://127.0.0.1:{HTTPS_PORT}/redfish/v1/"
+    async with (
+        asyncio.timeout(65),
+        httpx.AsyncClient(verify=tls, trust_env=False, timeout=4) as client,
+    ):
+        while True:
+            try:
+                reply = await client.get(url)
+                if reply.status_code in (200, 401, 403):
+                    return
+            except httpx.TransportError:
+                pass
+            await asyncio.sleep(2)
+
+
 async def qualify(cache, credentials, qemu):
     username, password = [(credentials / file).read_bytes() for file in ("username", "password")]
     if any(
@@ -196,6 +216,7 @@ async def qualify(cache, credentials, qemu):
     with tempfile.TemporaryDirectory(prefix="ck-openbmc-") as work:
         directory = Path(work)
         prepare_image(cache, directory / "flash.mtd")
+        print("Verified pinned OpenBMC firmware, booting reference guest", flush=True)
         certificate = prepare_tls(directory)
         relay_file = directory / "relay"
         command(
@@ -249,6 +270,7 @@ async def qualify(cache, credentials, qemu):
                     )
                     cert.close()
                     relay.close()
+                    await wait_redfish(directory / "ca.crt")
                     profile = directory / "emulator.yaml"
                     profile.write_text(
                         json.dumps(
