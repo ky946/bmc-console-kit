@@ -1,0 +1,82 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: consolesessions.consolekit.io
+spec:
+  group: consolekit.io
+  scope: Namespaced
+  names:
+    plural: consolesessions
+    singular: consolesession
+    kind: ConsoleSession
+    shortNames: [cksession]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Reason
+          type: string
+          jsonPath: .status.reason
+        - name: Expires
+          type: date
+          jsonPath: .status.expiresAt
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [targetRef, sourceRef, entryPointRef, backendRef, profileRef, credentialsSecretRef, accessMode, maxDurationSeconds, desiredState]
+              x-kubernetes-validations:
+                - rule: "self.targetRef == oldSelf.targetRef && self.sourceRef == oldSelf.sourceRef && self.entryPointRef == oldSelf.entryPointRef && self.backendRef == oldSelf.backendRef && self.profileRef == oldSelf.profileRef && self.credentialsSecretRef == oldSelf.credentialsSecretRef && self.accessMode == oldSelf.accessMode && self.maxDurationSeconds == oldSelf.maxDurationSeconds"
+                  message: Session identity, policy and credentials are immutable.
+                - rule: "oldSelf.desiredState == 'Open' || self.desiredState == 'Closed'"
+                  message: A closed session cannot reopen.
+              properties:
+                targetRef:
+                  type: object
+                  required: [authorityRef, id]
+                  properties:
+                    authorityRef: {type: string, minLength: 1, maxLength: 128}
+                    id: {type: string, minLength: 1, maxLength: 128}
+                sourceRef:
+                  type: object
+                  required: [kind, deploymentID, resourceID]
+                  properties:
+                    kind: {type: string, minLength: 1, maxLength: 64}
+                    deploymentID: {type: string, minLength: 1, maxLength: 128}
+                    resourceID: {type: string, minLength: 1, maxLength: 128}
+                entryPointRef: {type: string, minLength: 1, maxLength: 128}
+                backendRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string, minLength: 1, maxLength: 128}
+                profileRef: {type: string, minLength: 1, maxLength: 128}
+                credentialsSecretRef: {type: string, minLength: 1, maxLength: 63}
+                accessMode: {type: string, enum: [ReadOnly, ReadWrite]}
+                maxDurationSeconds: {type: integer, minimum: 10, maximum: 86400}
+                desiredState: {type: string, enum: [Open, Closed]}
+            status:
+              type: object
+              properties:
+                phase: {type: string, enum: [Pending, Starting, Ready, Closing, Closed]}
+                reason: {type: string, maxLength: 128}
+                observedGeneration: {type: integer, format: int64}
+                sessionUID: {type: string, maxLength: 64}
+                expiresAt: {type: string, format: date-time}
+                endpoint:
+                  type: object
+                  required: [host, port, transport, podUID]
+                  properties:
+                    host: {type: string, maxLength: 253}
+                    port: {type: integer, minimum: 1, maximum: 65535}
+                    transport: {type: string, enum: [rfb-3.8-none]}
+                    podUID: {type: string, maxLength: 64}

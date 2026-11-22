@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConsoleKit runtime config v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["backend", "endpoint", "accessMode", "expiresAt", "stopToken"],
+  "properties": {
+    "backend": {"type": "string", "minLength": 1, "maxLength": 128},
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "port", "path", "server_name"],
+      "properties": {
+        "address": {"type": "string", "format": "ipv4"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "path": {"type": "string", "pattern": "^/[A-Za-z0-9_/-]+$"},
+        "server_name": {"type": ["string", "null"]}
+      }
+    },
+    "accessMode": {"enum": ["ReadOnly", "ReadWrite"]},
+    "expiresAt": {"type": "string", "format": "date-time"},
+    "keyIntervalMs": {"type": "integer", "minimum": 0, "maximum": 1000},
+    "stopToken": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

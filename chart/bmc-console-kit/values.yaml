@@ -1,0 +1,22 @@
+operator:
+  image: ""
+  pullPolicy: IfNotPresent
+  admission:
+    tlsSecretName: ""
+    caBundle: ""
+site:
+  entryPoints: {}
+  backends: {}
+  bindings: []
+general:
+  enabled: false
+  image: ""
+  pullPolicy: IfNotPresent
+  origin: ""
+  entryPointRef: inventory
+  keysSecretName: ""
+  settingsSecretName: ""
+  credentialsSecretName: ""
+ironic:
+  enabled: false
+  serviceAccountName: ""

@@ -1,0 +1,25 @@
+FROM python:3.12-slim-bookworm AS python-base
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /uvx /usr/local/bin/
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never PYTHONDONTWRITEBYTECODE=1
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+COPY consolekit ./consolekit
+
+FROM python-base AS runtime-build
+RUN uv sync --locked --no-dev --no-editable
+
+FROM python:3.12-slim-bookworm AS runtime
+COPY --from=runtime-build /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
+USER 65532:65532
+ENTRYPOINT ["consolekit-runtime"]
+
+FROM python-base AS gateway-build
+RUN uv sync --locked --no-dev --no-editable --extra gateway
+
+FROM python:3.12-slim-bookworm AS gateway
+RUN apt-get update && apt-get install --no-install-recommends -y novnc websockify && rm -rf /var/lib/apt/lists/*
+COPY --from=gateway-build /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
+USER 65532:65532
+ENTRYPOINT ["consolekit-gateway"]

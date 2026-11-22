@@ -1,0 +1,42 @@
+operator:
+  image: registry.example.org/consolekit/operator@sha256:REPLACE_DIGEST
+  admission:
+    tlsSecretName: consolekit-admission-tls
+    caBundle: REPLACE_BASE64_CA
+site:
+  backends:
+    ami:
+      contract: v1
+      image: registry.example.org/consolekit/runtime@sha256:REPLACE_DIGEST
+  entryPoints:
+    inventory:
+      serviceAccount: consolekit-api
+      proxyPeers:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: consolekit-viewer
+  bindings:
+    - sourceRef:
+        kind: inventory
+        deploymentID: site-inventory
+        resourceID: node-001
+      targetRef:
+        authorityRef: site-inventory
+        id: node-001
+      entryPointRef: inventory
+      backend: ami
+      profileRef: reviewed-ami-v1
+      endpoint:
+        address: 192.0.2.20
+        port: 443
+        path: /kvm/0
+        server_name: bmc.example.org
+      maxDurationSeconds: 300
+      readOnly: true
+      keyIntervalMs: 0
+general:
+  enabled: true
+  image: registry.example.org/consolekit/gateway@sha256:REPLACE_DIGEST
+  keysSecretName: consolekit-signing-keys
+  settingsSecretName: consolekit-inventory-settings
+  credentialsSecretName: consolekit-inventory-credentials

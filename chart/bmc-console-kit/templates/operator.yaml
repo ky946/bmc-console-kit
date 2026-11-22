@@ -1,0 +1,174 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consolekit-operator
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: consolekit-site
+data:
+  site.json: {{ .Values.site | toJson | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consolekit-operator
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: consolekit-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: consolekit-operator
+      annotations:
+        consolekit.io/site-checksum: {{ .Values.site | toJson | sha256sum }}
+    spec:
+      serviceAccountName: consolekit-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: {{ required "operator.image is required" .Values.operator.image | quote }}
+          imagePullPolicy: {{ .Values.operator.pullPolicy }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SERVICE_ACCOUNT
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
+          ports:
+            - name: health
+              containerPort: 8081
+            - name: webhook
+              containerPort: 9443
+          readinessProbe:
+            tcpSocket:
+              port: webhook
+          livenessProbe:
+            httpGet:
+              port: health
+              path: /healthz
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: site
+              mountPath: /etc/consolekit
+              readOnly: true
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: site
+          configMap:
+            name: consolekit-site
+        - name: tls
+          secret:
+            secretName: {{ required "operator.admission.tlsSecretName is required" .Values.operator.admission.tlsSecretName }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: consolekit-admission
+spec:
+  selector:
+    app.kubernetes.io/name: consolekit-operator
+  ports:
+    - name: https
+      port: 443
+      targetPort: webhook
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: consolekit-{{ .Release.Namespace }}
+webhooks:
+  - name: sessions.consolekit.io
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    matchPolicy: Equivalent
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    clientConfig:
+      service:
+        namespace: {{ .Release.Namespace }}
+        name: consolekit-admission
+        path: /validate
+      caBundle: {{ required "operator.admission.caBundle is required" .Values.operator.admission.caBundle | quote }}
+    rules:
+      - operations: [CREATE, UPDATE, DELETE]
+        apiGroups: [consolekit.io]
+        apiVersions: [v1alpha1]
+        resources: [consolesessions]
+        scope: Namespaced
+  - name: credentials.consolekit.io
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    matchPolicy: Equivalent
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    objectSelector:
+      matchLabels:
+        consolekit.io/session-secret: "true"
+    clientConfig:
+      service:
+        namespace: {{ .Release.Namespace }}
+        name: consolekit-admission
+        path: /validate
+      caBundle: {{ .Values.operator.admission.caBundle | quote }}
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [secrets]
+        scope: Namespaced
+  {{- if .Values.site.entryPoints }}
+  - name: producers.consolekit.io
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    matchConditions:
+      - name: session-producer
+        expression: >-
+          request.userInfo.username in {{- $accounts := list }}
+          {{- range $_, $entry := .Values.site.entryPoints }}
+          {{- $accounts = append $accounts (printf "system:serviceaccount:%s:%s" $.Release.Namespace $entry.serviceAccount) }}
+          {{- end }}
+          {{ $accounts | toJson }}
+    clientConfig:
+      service:
+        namespace: {{ .Release.Namespace }}
+        name: consolekit-admission
+        path: /validate
+      caBundle: {{ .Values.operator.admission.caBundle | quote }}
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [secrets]
+        scope: Namespaced
+  {{- end }}

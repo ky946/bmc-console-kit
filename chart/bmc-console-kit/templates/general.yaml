@@ -1,0 +1,86 @@
+{{- if .Values.general.enabled }}
+{{- range $part := list "api" "viewer" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consolekit-{{ $part }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consolekit-{{ $part }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: consolekit-{{ $part }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: consolekit-{{ $part }}
+    spec:
+      serviceAccountName: consolekit-{{ $part }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $part }}
+          image: {{ required "general.image is required" $.Values.general.image | quote }}
+          imagePullPolicy: {{ $.Values.general.pullPolicy }}
+          command: [consolekit-gateway]
+          env:
+            - name: CONSOLEKIT_GATEWAY_MODE
+              value: {{ $part }}
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            tcpSocket:
+              port: http
+          volumeMounts:
+            - name: settings
+              mountPath: /etc/consolekit
+              readOnly: true
+            - name: keys
+              mountPath: /var/run/consolekit/keys
+              readOnly: true
+            {{- if eq $part "api" }}
+            - name: inventory
+              mountPath: /var/run/consolekit/inventory
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: settings
+          secret:
+            secretName: {{ required "general.settingsSecretName is required" $.Values.general.settingsSecretName }}
+        - name: keys
+          secret:
+            secretName: {{ required "general.keysSecretName is required" $.Values.general.keysSecretName }}
+        {{- if eq $part "api" }}
+        - name: inventory
+          secret:
+            secretName: {{ required "general.credentialsSecretName is required" $.Values.general.credentialsSecretName }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: consolekit-{{ $part }}
+spec:
+  selector:
+    app.kubernetes.io/name: consolekit-{{ $part }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}
+{{- end }}

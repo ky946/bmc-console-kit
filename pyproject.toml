@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "consolekit"
+version = "0.1.0a1"
+description = "Bare-metal console toolkit for Kubernetes"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+  "aiohttp>=3.11,<4",
+  "httpx>=0.28,<0.29",
+  "websockets>=15,<16",
+]
+
+[project.optional-dependencies]
+kubernetes = ["kubernetes>=32,<36"]
+gateway = ["kubernetes>=32,<36"]
+
+[project.scripts]
+consolekit-runtime = "consolekit.runtime.main:main"
+consolekit-gateway = "consolekit.gateway.app:main"
+
+[project.entry-points."consolekit.backends.v1"]
+ami = "consolekit.backends.websocket:AMI"
+openbmc = "consolekit.backends.websocket:OpenBMC"
+rfb-fixture = "consolekit.backends.fixture:FixtureBackend"
+
+[project.entry-points."ironic.console.container"]
+consolekit = "consolekit.integrations.ironic:Provider"
+
+[dependency-groups]
+dev = ["pytest>=8,<9", "pytest-asyncio>=0.25,<1", "ruff>=0.11,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["consolekit"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100

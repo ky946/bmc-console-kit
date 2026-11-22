@@ -1,0 +1,120 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consolekit-operator
+rules:
+  - apiGroups: [consolekit.io]
+    resources: [consolesessions, ironicconsoleproxies]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [consolekit.io]
+    resources: [consolesessions/status, ironicconsoleproxies/status]
+    verbs: [get, update, patch]
+  - apiGroups: [consolekit.io]
+    resources: [consolesessions/finalizers, ironicconsoleproxies/finalizers]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [pods, services, configmaps]
+    verbs: [get, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, create, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consolekit-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consolekit-operator
+subjects:
+  - kind: ServiceAccount
+    name: consolekit-operator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consolekit-producer
+rules:
+  - apiGroups: [consolekit.io]
+    resources: [consolesessions]
+    verbs: [get, create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+{{- if .Values.general.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consolekit-inventory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consolekit-producer
+subjects:
+  - kind: ServiceAccount
+    name: consolekit-api
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consolekit-viewer
+rules:
+  - apiGroups: [consolekit.io]
+    resources: [consolesessions]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consolekit-viewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consolekit-viewer
+subjects:
+  - kind: ServiceAccount
+    name: consolekit-viewer
+{{- end }}
+{{- if .Values.ironic.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consolekit-ironic
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consolekit-producer
+subjects:
+  - kind: ServiceAccount
+    name: {{ required "ironic.serviceAccountName is required" .Values.ironic.serviceAccountName }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consolekit-ironic-reconcile
+rules:
+  - apiGroups: [consolekit.io]
+    resources: [consolesessions]
+    verbs: [list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consolekit-ironic-reconcile
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consolekit-ironic-reconcile
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.ironic.serviceAccountName }}
+{{- end }}

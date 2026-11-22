@@ -1,0 +1,25 @@
+services:
+  fixture:
+    image: python:3.12-slim-bookworm
+    user: "65532:65532"
+    command: ["python", "/fixture/rfb_server.py"]
+    volumes:
+      - ./tests/fixtures:/fixture:ro
+    ports:
+      - "127.0.0.1:18080:8080"
+  runtime:
+    build:
+      context: .
+      target: runtime
+    entrypoint: ["/opt/venv/bin/python", "/fixture/start_runtime.py"]
+    volumes:
+      - ./tests/fixtures:/fixture:ro
+    depends_on: [fixture]
+  viewer:
+    build:
+      context: .
+      target: gateway
+    entrypoint: ["/usr/bin/websockify", "--web", "/usr/share/novnc", "6080", "runtime:5900"]
+    ports:
+      - "127.0.0.1:16080:6080"
+    depends_on: [runtime]

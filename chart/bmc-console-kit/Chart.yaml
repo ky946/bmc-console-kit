@@ -1,0 +1,6 @@
+apiVersion: v2
+name: bmc-console-kit
+description: ConsoleKit operator and optional general BMC entry point
+type: application
+version: 0.1.0-alpha.1
+appVersion: 0.1.0a1
