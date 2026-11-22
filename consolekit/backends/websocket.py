@@ -19,7 +19,10 @@ class RFBWebSocket:
         self.logout = logout
 
     async def read(self) -> bytes:
-        return await self.socket.recv(decode=False)
+        payload = await self.socket.recv()
+        if isinstance(payload, str):
+            raise TypeError("expected binary KVM data")
+        return payload
 
     async def send(self, data: bytes) -> None:
         await self.socket.send(data)

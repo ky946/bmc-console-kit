@@ -27,6 +27,7 @@ and input test on the exact firmware.
 
 - [Deploy on Kubernetes](docs/deployment.md)
 - [Local fixture and firmware testing](docs/firmware.md)
+- [Pre-release validation](docs/verification.md)
 - [Backend and adapter interfaces](contracts/README.md)
 - [Example site policy](docs/examples/site-values.yaml)
 

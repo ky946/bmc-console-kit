@@ -1,4 +1,4 @@
-endpoint: https://127.0.0.1:18443/kvm/0
+endpoint: https://127.0.0.1:18445/kvm/0
 backend: openbmc
 credentialsDirectory: credentials
 caFile: ca.crt

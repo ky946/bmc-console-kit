@@ -30,6 +30,9 @@ class Session:
         self.attached = False
         self.safe_to_attach = True
         self.active: set[asyncio.Task] = set()
+        self.draining: set[asyncio.Task] = set()
+        self.idle = asyncio.Event()
+        self.idle.set()
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if self.attached or not self.safe_to_attach or datetime.now(UTC) >= self.deadline:
@@ -37,6 +40,7 @@ class Session:
             return
         task = asyncio.current_task()
         self.attached = True
+        self.idle.clear()
         self.active.add(task)
         connection = None
         opening = False
@@ -72,6 +76,7 @@ class Session:
         except Exception:  # noqa: BLE001
             LOG.warning("ConsoleTransportFailed")
         finally:
+            self.draining.add(task)
             try:
                 writer.close()
                 for pump in pumps:
@@ -79,10 +84,22 @@ class Session:
                 await asyncio.gather(*pumps, return_exceptions=True)
                 if connection:
                     await self.close_connection(connection, held)
+            except asyncio.CancelledError:
+                self.safe_to_attach = False
+                raise
             finally:
                 writer.close()
+                self.draining.discard(task)
                 self.active.discard(task)
                 self.attached = False
+                self.idle.set()
+
+    async def stop_connections(self) -> None:
+        active = tuple(self.active)
+        for task in active:
+            if task not in self.draining:
+                task.cancel()
+        await asyncio.gather(*active, return_exceptions=True)
 
     async def close_connection(self, connection, held: HeldInput) -> None:
         reset = True
@@ -131,9 +148,7 @@ class Session:
                 except TimeoutError:
                     pass
                 server.close()
-                for task in tuple(self.active):
-                    task.cancel()
-                await asyncio.gather(*tuple(self.active), return_exceptions=True)
+                await self.stop_connections()
         finally:
             server.close()
             if management:

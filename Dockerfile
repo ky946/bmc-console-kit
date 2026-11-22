@@ -17,8 +17,12 @@ ENTRYPOINT ["consolekit-runtime"]
 FROM python-base AS gateway-build
 RUN uv sync --locked --no-dev --no-editable --extra gateway
 
-FROM python:3.12-slim-bookworm AS gateway
+FROM debian:bookworm-slim AS fixture-viewer
 RUN apt-get update && apt-get install --no-install-recommends -y novnc websockify && rm -rf /var/lib/apt/lists/*
+USER 65532:65532
+
+FROM python:3.12-slim-bookworm AS gateway
+COPY --from=fixture-viewer /usr/share/novnc /usr/share/novnc
 COPY --from=gateway-build /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
 USER 65532:65532

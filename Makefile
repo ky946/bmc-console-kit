@@ -5,4 +5,8 @@ test-unit:
 	cd operator && go test ./...
 
 test-firmware:
-	uv run --locked --all-extras python -m tests.firmware.run $(if $(FIRMWARE_PROFILE),--profile "$(FIRMWARE_PROFILE)",)
+ifdef FIRMWARE_PROFILE
+	uv run --locked --all-extras python -m tests.firmware.run --profile "$(FIRMWARE_PROFILE)"
+else
+	uv run --locked --all-extras python -m tests.firmware.reference --credentials-directory "$(FIRMWARE_CREDENTIALS)"
+endif

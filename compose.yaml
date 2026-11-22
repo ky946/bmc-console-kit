@@ -18,7 +18,7 @@ services:
   viewer:
     build:
       context: .
-      target: gateway
+      target: fixture-viewer
     entrypoint: ["/usr/bin/websockify", "--web", "/usr/share/novnc", "6080", "runtime:5900"]
     ports:
       - "127.0.0.1:16080:6080"

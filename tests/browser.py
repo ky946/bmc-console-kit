@@ -16,7 +16,7 @@ FRAME = """() => {
   const canvas = document.querySelector('canvas');
   if (!canvas || canvas.width !== 128 || canvas.height !== 40) return false;
   const data = canvas.getContext('2d').getImageData(0, 0, 1, 1).data;
-  return data[0] === 18 && data[1] === 34 && data[2] === 52;
+  return data[0] === 52 && data[1] === 34 && data[2] === 18;
 }"""
 
 

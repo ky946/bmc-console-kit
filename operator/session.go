@@ -64,7 +64,7 @@ func (r *SessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	binding, backend, ok := r.site.lookup(spec)
 	if !ok {
-		return ctrl.Result{}, r.status(ctx, obj, expires, "Pending", "BindingDenied", nil)
+		return recheck, r.status(ctx, obj, expires, "Pending", "BindingDenied", nil)
 	}
 	secret, err := ownedSecret(ctx, r.client, obj, spec.Credentials)
 	if api.IsNotFound(err) {
@@ -302,6 +302,9 @@ func (r *SessionReconciler) close(ctx context.Context, obj *unstructured.Unstruc
 		}
 	}
 	secret, err := ownedSecret(ctx, r.client, obj, spec.Credentials)
+	if client.IgnoreNotFound(err) != nil && !errors.Is(err, errUnverifiedSecret) {
+		return ctrl.Result{}, err
+	}
 	if err == nil {
 		if err := deleteKnown(ctx, r.client, secret); err != nil {
 			return ctrl.Result{}, err
@@ -354,9 +357,14 @@ func confirmedStop(pod core.Pod) bool {
 
 func (r *SessionReconciler) status(ctx context.Context, obj *unstructured.Unstructured, expires time.Time, phase, reason string, endpoint map[string]any) error {
 	old, _, _ := unstructured.NestedMap(obj.Object, "status")
+	spec, err := sessionSpec(obj)
+	if err != nil {
+		return err
+	}
 	fresh := map[string]any{
 		"phase": phase, "reason": reason, "expiresAt": expires.UTC().Format(time.RFC3339),
 		"observedGeneration": obj.GetGeneration(), "sessionUID": string(obj.GetUID()),
+		"backend": spec.Backend.Name, "profile": spec.Profile, "runtimeContract": "v1",
 	}
 	if endpoint != nil {
 		fresh["endpoint"] = endpoint

@@ -12,8 +12,6 @@ general:
   enabled: false
   image: ""
   pullPolicy: IfNotPresent
-  origin: ""
-  entryPointRef: inventory
   keysSecretName: ""
   settingsSecretName: ""
   credentialsSecretName: ""

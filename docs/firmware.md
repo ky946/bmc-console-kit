@@ -19,52 +19,51 @@ real console data. Compose publishes its ports only on loopback.
 
 ## Required OpenBMC reference test
 
-Use QEMU 8.2 for the pinned upstream [Romulus build 1802](https://jenkins.openbmc.org/job/latest-master/label=docker-builder,target=romulus/1802/).
-The script verifies the SHA-256 before boot and uses a disposable flash
-overlay. This test leaves the firmware's bmcweb TLS, Redfish session, KVM
-WebSocket and authorization code in the path. The guest's KVM provider
-connects to a controlled host surrogate for predictable video and input.
+Use Linux, Go, OpenSSL, curl, uv and a `qemu-system-arm` that supports
+`bletchley-bmc`. QEMU 10.0.13 is one option. The pinned
+[OpenBMC Bletchley build 1802](https://jenkins.openbmc.org/job/latest-master/label=docker-builder,target=bletchley/1802/)
+contains the real bmcweb KVM path. The runner fetches the pinned artifact,
+verifies its SHA-256, pads a disposable working copy to the simulated
+flash size and boots it in snapshot mode.
 
-1. Start `tests/firmware/romulus.sh`. Allow up to three minutes for boot.
-   Reconnect over `artifacts/romulus/serial.sock` using a serial tool such
-   as socat. Use the emulator account for that firmware and keep
-   credentials in a local file readable only by the test runner.
-2. Compile the temporary fixture relay with
-   `CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -o artifacts/romulus/fixture-relay tests/firmware/relay/main.go`.
-   Start the fixture with `FIXTURE_BIND_ADDRESS=127.0.0.1 FIXTURE_PORT=15900 FIXTURE_OBSERVE_PORT=18083 python3 tests/fixtures/rfb_server.py`.
-   Deliver the relay binary to the guest over the QEMU user network.
-   Run the relay in the guest so bmcweb's own loopback TCP connection
-   reaches the fixture through the QEMU host gateway (10.0.2.2).
-3. Issue an emulator server certificate with IP SAN 127.0.0.1. Install
-   the key and certificate PEM into the guest at
-   `/etc/ssl/certs/https/server.pem` and restart bmcweb. Keep the
-   signing key outside the guest and the project. Supply the issuing
-   CA to the test runner.
-4. Copy the example profile to
-   `artifacts/romulus/emulator.local.yaml`, set the endpoint and
-   observation URL, and set `credentialsDirectory` to a directory
-   containing files named `username` and `password`. Run
-   `make test-firmware`. A missing or unverified KVM stage fails the
-   check. Restart the fixture between runs to clear its input.
-5. Stop QEMU and the fixture and remove the disposable test credentials
-   and certificates after verification. Firmware bytes belong in the
-   build cache or local artifacts directory.
+Create a permission-restricted directory containing the upstream
+emulator's `username` and `password` files with one value per file and
+no trailing newline. Use the credentials documented for the disposable
+firmware image. Keep this directory outside the project.
+
+```sh
+make test-firmware FIRMWARE_CREDENTIALS=/path/to/emulator-credentials
+```
+
+The runner creates a short-lived test CA and an ARM loopback relay, then
+configures the disposable guest over its serial socket. The real bmcweb
+TLS service, Redfish login, KVM authorization and WebSocket transport
+stay in the test path. A controlled host surrogate produces reproducible
+frames and receives keyboard events. All listener ports bind to loopback.
+The check leaves the verified upstream firmware in the ignored artifact
+cache and removes the guest state and certificates after the test.
+
+The runner requires trusted TLS, anonymous KVM denial, authenticated video,
+exact input after reconnect, read-only enforcement and confirmed transport
+cleanup. The upstream Romulus build 1802 disables KVM in its bmcweb recipe.
+It can exercise Redfish login, and its authenticated KVM upgrade returns 404.
 
 ## Other firmware
 
 Boot an authorized emulation artifact using its vendor's documented board
-model and placement. Provide a tested network route, a trusted KVM
-certificate, a supported backend plugin, and controlled framebuffer and
-input observation. A separately compiled backend registers the same entry
-point and can be tested with the same runner.
+model and placement. Provide a network route, a trusted KVM certificate,
+a supported backend plugin, and a controlled framebuffer and input observer.
+A separately packaged backend registers the same entry point and can use
+the same runner. Copy [the emulator profile example](examples/emulator.yaml)
+and point it at the running emulator.
 
 ```sh
 make test-firmware FIRMWARE_PROFILE=/path/to/emulator.local.yaml
 ```
 
-The current test runner expects standard RFB 3.8 with 32-bit Raw updates
-from the test host. It verifies TLS, anonymous KVM denial, the authenticated
-framebuffer, input delivery after reconnect, read-only enforcement and
-close. Supply a reproducible input observer for another firmware or record
-the supported stages individually. Keep physical keyboard, pointer, video
-and recovery qualification separate from emulator results.
+The runner expects standard RFB 3.8 with 32-bit Raw updates from the test
+host and an HTTP observer that serves the current test text. Record an
+individual stage when a firmware only supports a subset. The release
+requires the pinned reference test to pass. Physical keyboard, pointer,
+video and recovery qualification use the exact hardware and firmware in
+the deployment profile.

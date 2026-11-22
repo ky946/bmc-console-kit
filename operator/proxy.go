@@ -11,6 +11,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -47,6 +48,17 @@ func (r *ProxyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	for _, exposed := range svc.Spec.Ports {
 		if int64(exposed.Port) == port {
+			if mode == "Managed" {
+				var deployment apps.Deployment
+				if err := r.client.Get(ctx, client.ObjectKeyFromObject(&svc), &deployment); err != nil {
+					return ctrl.Result{}, err
+				}
+				if deployment.Status.ObservedGeneration >= deployment.Generation &&
+					deployment.Status.AvailableReplicas > 0 {
+					return recheck, r.status(ctx, obj, "True", "ProxyListenerReady")
+				}
+				return recheck, r.status(ctx, obj, "False", "WaitingForProxy")
+			}
 			return recheck, r.status(ctx, obj, "Unknown", "ServiceConfigured")
 		}
 	}
@@ -70,15 +82,29 @@ func (r *ProxyReconciler) managed(ctx context.Context, obj *unstructured.Unstruc
 		deployment.Spec.Selector = ptr(selector(labels))
 		deployment.Spec.Template.Labels = labels
 		deployment.Spec.Template.Spec.AutomountServiceAccountToken = ptr(false)
-		deployment.Spec.Template.Spec.Containers = []core.Container{{
-			Name: "proxy", Image: image, Command: []string{"ironic-novncproxy"},
-			Args:         []string{"--config-file", "/etc/ironic/ironic.conf"},
-			Ports:        []core.ContainerPort{{Name: "novnc", ContainerPort: port}},
-			VolumeMounts: []core.VolumeMount{{Name: "config", MountPath: "/etc/ironic", ReadOnly: true}},
-		}}
+		deployment.Spec.Template.Spec.EnableServiceLinks = ptr(false)
+		container := core.Container{Name: "proxy"}
+		if existing := deployment.Spec.Template.Spec.Containers; len(existing) == 1 {
+			container = existing[0]
+		}
+		container.Image = image
+		container.Command = []string{"ironic-novncproxy"}
+		container.Args = []string{"--config-file", "/etc/ironic/ironic.conf"}
+		container.Ports = []core.ContainerPort{{Name: "novnc", ContainerPort: port, Protocol: core.ProtocolTCP}}
+		if container.ReadinessProbe == nil {
+			container.ReadinessProbe = &core.Probe{ProbeHandler: core.ProbeHandler{
+				TCPSocket: &core.TCPSocketAction{Port: intstr.FromString("novnc")},
+			}}
+		}
+		container.SecurityContext = &core.SecurityContext{
+			AllowPrivilegeEscalation: ptr(false),
+			Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
+		}
+		container.VolumeMounts = []core.VolumeMount{{Name: "config", MountPath: "/etc/ironic", ReadOnly: true}}
+		deployment.Spec.Template.Spec.Containers = []core.Container{container}
 		deployment.Spec.Template.Spec.Volumes = []core.Volume{{
 			Name: "config", VolumeSource: core.VolumeSource{
-				Secret: &core.SecretVolumeSource{SecretName: config},
+				Secret: &core.SecretVolumeSource{SecretName: config, DefaultMode: ptr(int32(0644))},
 			},
 		}}
 		return nil
@@ -93,7 +119,9 @@ func (r *ProxyReconciler) managed(ctx context.Context, obj *unstructured.Unstruc
 		}
 		svc.OwnerReferences = childMeta(obj, name, labels).OwnerReferences
 		svc.Spec.Selector = labels
-		svc.Spec.Ports = []core.ServicePort{{Name: "novnc", Port: port, Protocol: core.ProtocolTCP}}
+		svc.Spec.Ports = []core.ServicePort{{
+			Name: "novnc", Port: port, Protocol: core.ProtocolTCP, TargetPort: intstr.FromString("novnc"),
+		}}
 		return nil
 	})
 	return err

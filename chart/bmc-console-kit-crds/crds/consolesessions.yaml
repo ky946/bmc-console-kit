@@ -72,6 +72,9 @@ spec:
                 observedGeneration: {type: integer, format: int64}
                 sessionUID: {type: string, maxLength: 64}
                 expiresAt: {type: string, format: date-time}
+                backend: {type: string, maxLength: 128}
+                profile: {type: string, maxLength: 128}
+                runtimeContract: {type: string, enum: [v1]}
                 endpoint:
                   type: object
                   required: [host, port, transport, podUID]

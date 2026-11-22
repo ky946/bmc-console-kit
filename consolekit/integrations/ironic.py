@@ -81,7 +81,9 @@ class Provider(BaseConsoleContainer):
             document = session_document(
                 key,
                 binding,
-                "ReadOnly" if binding.get("readOnly", True) else "ReadWrite",
+                "ReadOnly"
+                if (CONF.vnc.read_only or binding.get("readOnly", True))
+                else "ReadWrite",
                 binding["maxDurationSeconds"],
                 {"consolekit.io/conductor": self.conductor},
             )

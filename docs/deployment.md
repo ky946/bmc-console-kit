@@ -18,7 +18,7 @@ all matching policies. Verify effective isolation before enabling consoles.
    procedure.
 3. Install the CRDs and workload charts with the site values. Use one
    workload release per namespace. CRD changes need explicit version
-   review and application when upgrading a release.
+   review and application when upgrading a release. Check field ownership before transferring the schema from Helm bootstrap to the migration manager.
 4. Check both deployments and admission before allowing opens. Confirm that
    a regular workload cannot connect to a session's RFB port. Reserve enough
    session lifetime for image pulls and startup.
@@ -68,7 +68,7 @@ short-lived, and require authentication again when it expires.
 ## Ironic consoles
 
 Install `consolekit[kubernetes]` into the native conductor environment.
-Pin an Ironic release with the console container provider API. Select
+Use a pinned Ironic release with the console container provider API. Select
 `consolekit` as the existing `[vnc]container_provider` and mount a
 conductor-owned JSON config at `/etc/consolekit/ironic.json`. Set
 `namespace`, `conductor` (matching Ironic's configured host),
@@ -80,7 +80,7 @@ The existing `redfish-graphical` console interface still handles enable,
 URL/token creation and disable. An `IronicConsoleProxy` in `External`
 mode observes an existing Service without adopting it. `Managed` mode
 takes an upstream image digest, port, service name and a site-owned Secret
-with `ironic.conf`. Keep existing Keystone, proxy and TLS configuration.
+with `ironic.conf`. Enable the upstream proxy with `[vnc]enabled = true` and keep existing Keystone, RPC and TLS configuration.
 Validate the actual upstream image and noVNC route on a test node before
 a conductor-wide switch.
 

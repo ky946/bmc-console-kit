@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 )
 
 var groupVersion = schema.GroupVersion{Group: "consolekit.io", Version: "v1alpha1"}
+var errUnverifiedSecret = errors.New("invalid session credentials binding")
 
 func resource(kind string) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{}
@@ -72,7 +74,8 @@ func run() error {
 	}
 	r := &SessionReconciler{
 		client: live, namespace: namespace, site: site,
-		http: &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}},
+		http: &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	manager.GetWebhookServer().Register("/validate", &SessionAdmission{
 		Client: live, Site: site, Namespace: namespace,
@@ -132,7 +135,7 @@ func ownedSecret(ctx context.Context, c client.Client, obj *unstructured.Unstruc
 	}
 	if !ownedBy(&secret, obj) || secret.Immutable == nil || !*secret.Immutable ||
 		secret.Labels["consolekit.io/session-secret"] != "true" {
-		return nil, fmt.Errorf("invalid session credentials binding")
+		return nil, errUnverifiedSecret
 	}
 	return &secret, nil
 }

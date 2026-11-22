@@ -34,17 +34,13 @@ async def runtime(settings, credentials, access):
 
     async def close():
         server.close()
-        for task in tuple(session.active):
-            task.cancel()
-        await asyncio.gather(*tuple(session.active), return_exceptions=True)
+        await session.stop_connections()
 
     try:
         async with server:
-            yield server.sockets[0].getsockname()[1], close
+            yield server.sockets[0].getsockname()[1], session, close
     finally:
-        for task in tuple(session.active):
-            task.cancel()
-        await asyncio.gather(*tuple(session.active), return_exceptions=True)
+        await close()
         if not session.safe_to_attach:
             raise RuntimeError("firmware session close unconfirmed")
 
@@ -139,7 +135,7 @@ async def run(path):
     if not value or not value.isascii() or not value.isprintable() or len(value) > 16:
         raise ValueError("invalid fixture text")
     async with httpx.AsyncClient(timeout=2, trust_env=False) as observer:
-        async with runtime(settings, credentials, "ReadWrite") as (port, stop):
+        async with runtime(settings, credentials, "ReadWrite") as (port, session, _):
             async with viewer(port) as (write, before, _):
                 print("PASS authenticated KVM and first framebuffer")
                 await type_input(write, value)
@@ -150,7 +146,7 @@ async def run(path):
                     await asyncio.sleep(0.25)
                 else:
                     raise RuntimeError("known input did not reach firmware fixture")
-            await asyncio.sleep(0.5)
+            await asyncio.wait_for(session.idle.wait(), timeout=10)
             async with viewer(port) as (_, after, _):
                 if before == after:
                     raise RuntimeError("framebuffer did not reflect input after reconnect")
@@ -158,7 +154,7 @@ async def run(path):
                 if state.text != check["expected"]:
                     raise RuntimeError("reconnect changed the observed fixture text")
             print("PASS known input appears once after reconnect")
-        async with runtime(settings, credentials, "ReadOnly") as (port, stop):
+        async with runtime(settings, credentials, "ReadOnly") as (port, _, _):
             async with viewer(port) as (write, _, _):
                 await type_input(write, value)
                 await asyncio.sleep(0.25)
@@ -167,7 +163,7 @@ async def run(path):
                     raise RuntimeError("read-only session forwarded input")
             print("PASS read-only input blocked")
         async with (
-            runtime(settings, credentials, "ReadOnly") as (port, stop),
+            runtime(settings, credentials, "ReadOnly") as (port, _, stop),
             viewer(port) as (_, _, reader),
         ):
             await stop()
@@ -182,7 +178,7 @@ def main():
     parser.add_argument(
         "--profile",
         type=Path,
-        default=Path("artifacts/romulus/emulator.local.yaml"),
+        default=Path("artifacts/openbmc/emulator.local.yaml"),
     )
     args = parser.parse_args()
     if not args.profile.is_file():
