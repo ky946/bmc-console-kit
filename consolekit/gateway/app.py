@@ -23,6 +23,7 @@ from consolekit.core.kube import (
     stable_name,
 )
 from consolekit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, owner_id, verify
+from consolekit.gateway.mtls import configure as configure_mtls
 
 LOG = logging.getLogger("consolekit.gateway")
 NAME = re.compile(r"ck-[0-9a-f]{48}")
@@ -34,7 +35,9 @@ async def redacted_errors(request, handler):
     try:
         response = await handler(request)
     except web.HTTPException as error:
-        response = error
+        response = web.Response(
+            status=error.status, reason=error.reason, headers=error.headers, body=error.body
+        )
     except ApiException as error:
         status = {403: 403, 404: 404, 409: 409}.get(error.status, 503)
         response = web.json_response({"error": "SessionRequestFailed"}, status=status)
@@ -263,12 +266,30 @@ class Gateway:
         except (ConnectionError, TimeoutError):
             pass
         finally:
+            writer.close()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            writer.close()
             await socket.close()
         return socket
+
+
+def application(handler, mode, *, peer_middleware=None, assets="/usr/share/novnc"):
+    middlewares = [redacted_errors]
+    if peer_middleware is not None:
+        middlewares.append(peer_middleware)
+    app = web.Application(client_max_size=8192, middlewares=middlewares)
+    if mode == "api":
+        app.router.add_post("/v1/sessions", handler.create)
+        app.router.add_get("/v1/sessions/{name}", handler.status)
+        app.router.add_delete("/v1/sessions/{name}", handler.close)
+        app.router.add_post("/v1/sessions/{name}/ticket", handler.ticket)
+    elif mode == "viewer":
+        app.router.add_get("/websockify", handler.websocket)
+        app.router.add_static("/", assets)
+    else:
+        raise ValueError("unapproved gateway mode")
+    return app
 
 
 def main():
@@ -281,16 +302,13 @@ def main():
         (keys / "ticket-key").read_bytes(),
         Sessions(settings["namespace"]),
     )
-    app = web.Application(client_max_size=8192, middlewares=[redacted_errors])
-    mode = os.environ.get("CONSOLEKIT_GATEWAY_MODE", "api")
-    if mode == "api":
-        app.router.add_post("/v1/sessions", handler.create)
-        app.router.add_get("/v1/sessions/{name}", handler.status)
-        app.router.add_delete("/v1/sessions/{name}", handler.close)
-        app.router.add_post("/v1/sessions/{name}/ticket", handler.ticket)
-    elif mode == "viewer":
-        app.router.add_get("/websockify", handler.websocket)
-        app.router.add_static("/", "/usr/share/novnc")
-    else:
-        raise ValueError("unapproved gateway mode")
-    web.run_app(app, port=8080, access_log=None, print=None)
+    tls, middleware = None, None
+    if "CONSOLEKIT_GATEWAY_MTLS_PEERS" in os.environ:
+        tls, middleware = configure_mtls(
+            Path("/var/run/consolekit/mtls"),
+            json.loads(os.environ["CONSOLEKIT_GATEWAY_MTLS_PEERS"]),
+        )
+    app = application(
+        handler, os.environ.get("CONSOLEKIT_GATEWAY_MODE", "api"), peer_middleware=middleware
+    )
+    web.run_app(app, port=8080, ssl_context=tls, access_log=None, print=None)

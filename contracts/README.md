@@ -29,6 +29,9 @@ A BMC backend distribution exposes a class in the
 `consolekit.backends.v1` Python entry point group. The class receives an
 approved `Endpoint` and mounted credentials. Its asynchronous `open`
 method returns a connection with `read`, `send` and `close`.
+Keep imports and constructors free of upstream session or transport
+side effects. The runtime can report confirmed startup failure before
+the first `open()`.
 Declare `UncertainOpen` when a request may have started the remote
 session and cleanup cannot be verified. The boolean returned by
 `close` records the transport-specific closure evidence.

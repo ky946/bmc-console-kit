@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	core "k8s.io/api/core/v1"
@@ -276,6 +277,11 @@ func (r *SessionReconciler) close(ctx context.Context, obj *unstructured.Unstruc
 	if podErr != nil && !api.IsNotFound(podErr) {
 		return ctrl.Result{}, podErr
 	}
+	closedReason := "CleanupConfirmed"
+	previousReason, _, _ := unstructured.NestedString(obj.Object, "status", "reason")
+	if knownStartupFailure(previousReason) {
+		closedReason = previousReason
+	}
 	if claim != nil && claim.Data["attempt"] != "" && claim.Data["cleanup"] != "confirmed" {
 		if api.IsNotFound(podErr) || !ownedBy(&pod, obj) || claim.Data["podUID"] != string(pod.UID) {
 			return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, obj, expires, "Closing", "RuntimeCleanupUnknown", nil)
@@ -286,6 +292,12 @@ func (r *SessionReconciler) close(ctx context.Context, obj *unstructured.Unstruc
 		}
 		if !confirmedStop(pod) {
 			return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, obj, expires, "Closing", "UpstreamCleanupUnknown", nil)
+		}
+		if failure := startupFailure(pod); failure != "" {
+			closedReason = failure
+			if err := r.status(ctx, obj, expires, "Closing", failure, nil); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		claim.Data["cleanup"] = "confirmed"
 		if err := r.client.Update(ctx, claim); err != nil {
@@ -315,7 +327,7 @@ func (r *SessionReconciler) close(ctx context.Context, obj *unstructured.Unstruc
 			return ctrl.Result{}, err
 		}
 	}
-	if err := r.status(ctx, obj, expires, "Closed", "CleanupConfirmed", nil); err != nil {
+	if err := r.status(ctx, obj, expires, "Closed", closedReason, nil); err != nil {
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, r.removeFinalizer(ctx, obj)
@@ -347,10 +359,33 @@ func (r *SessionReconciler) requestStop(ctx context.Context, key types.Namespace
 }
 
 func confirmedStop(pod core.Pod) bool {
+	if startupFailure(pod) != "" {
+		return true
+	}
 	for _, status := range pod.Status.ContainerStatuses {
 		if t := status.State.Terminated; status.Name == "runtime" && t != nil {
 			return t.ExitCode == 0 && t.Message == "cleanup-confirmed" && status.RestartCount == 0
 		}
+	}
+	return false
+}
+
+func startupFailure(pod core.Pod) string {
+	for _, status := range pod.Status.ContainerStatuses {
+		t := status.State.Terminated
+		if status.Name == "runtime" && status.RestartCount == 0 && t != nil && t.ExitCode == 2 {
+			if reason, ok := strings.CutPrefix(t.Message, "startup-failed:"); ok && knownStartupFailure(reason) {
+				return reason
+			}
+		}
+	}
+	return ""
+}
+
+func knownStartupFailure(reason string) bool {
+	switch reason {
+	case "BackendUnavailable", "RuntimeConfigurationInvalid", "TLSValidationFailed":
+		return true
 	}
 	return false
 }

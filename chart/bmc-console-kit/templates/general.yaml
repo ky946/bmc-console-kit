@@ -1,4 +1,9 @@
 {{- if .Values.general.enabled }}
+{{- $mtls := .Values.general.mtls }}
+{{- $portName := ternary "https" "http" $mtls.enabled }}
+{{- if and $mtls.enabled (not $mtls.peerNames) }}
+{{- fail "general.mtls.peerNames is required when mTLS is enabled" }}
+{{- end }}
 {{- range $part := list "api" "viewer" }}
 ---
 apiVersion: v1
@@ -35,8 +40,12 @@ spec:
           env:
             - name: CONSOLEKIT_GATEWAY_MODE
               value: {{ $part }}
+            {{- if $mtls.enabled }}
+            - name: CONSOLEKIT_GATEWAY_MTLS_PEERS
+              value: {{ $mtls.peerNames | toJson | quote }}
+            {{- end }}
           ports:
-            - name: http
+            - name: {{ $portName }}
               containerPort: 8080
           securityContext:
             allowPrivilegeEscalation: false
@@ -45,7 +54,7 @@ spec:
               drop: [ALL]
           readinessProbe:
             tcpSocket:
-              port: http
+              port: {{ $portName }}
           volumeMounts:
             - name: settings
               mountPath: /etc/consolekit
@@ -53,6 +62,11 @@ spec:
             - name: keys
               mountPath: /var/run/consolekit/keys
               readOnly: true
+            {{- if $mtls.enabled }}
+            - name: mtls
+              mountPath: /var/run/consolekit/mtls
+              readOnly: true
+            {{- end }}
             {{- if eq $part "api" }}
             - name: inventory
               mountPath: /var/run/consolekit/inventory
@@ -65,6 +79,11 @@ spec:
         - name: keys
           secret:
             secretName: {{ required "general.keysSecretName is required" $.Values.general.keysSecretName }}
+        {{- if $mtls.enabled }}
+        - name: mtls
+          secret:
+            secretName: {{ required "general.mtls.secretName is required" $mtls.secretName }}
+        {{- end }}
         {{- if eq $part "api" }}
         - name: inventory
           secret:
@@ -79,8 +98,8 @@ spec:
   selector:
     app.kubernetes.io/name: consolekit-{{ $part }}
   ports:
-    - name: http
+    - name: {{ $portName }}
       port: 8080
-      targetPort: http
+      targetPort: {{ $portName }}
 {{- end }}
 {{- end }}

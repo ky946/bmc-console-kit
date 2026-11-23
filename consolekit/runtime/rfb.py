@@ -126,6 +126,7 @@ async def send_input(
     held: HeldInput,
     read_only: bool,
     key_interval: float,
+    disconnected: asyncio.Event | None = None,
 ) -> None:
     loop = asyncio.get_running_loop()
     last_key = None
@@ -133,8 +134,10 @@ async def send_input(
         message = await client_message(client)
         if message[0] in (4, 5, 6, 255) and read_only:
             continue
+        press = message[0] == 5 and bool(message[1])
         if message[0] in (4, 255):
             down = message[1] if message[0] == 4 else message[3]
+            press = bool(down)
             if down and key_interval:
                 delay = key_interval - (loop.time() - last_key) if last_key is not None else 0
                 if delay > 0:
@@ -142,5 +145,11 @@ async def send_input(
                 last_key = loop.time()
             if len(held.keys) >= 128 and down:
                 raise RFBError("held keys exceed limit")
-        held.record(message)
+        if disconnected is not None and disconnected.is_set():
+            return
+        # Record a press before sending so an interrupted write can be reset.
+        if press:
+            held.record(message)
         await connection.send(message)
+        if not press:
+            held.record(message)

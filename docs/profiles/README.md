@@ -47,6 +47,6 @@ The site operator controls this setting at deployment time.
 
 Use the fastest interval that preserves exact input on the intended firmware.
 Test a short burst, modifiers, reconnect, and disconnect while input is queued.
-The current paced runtime can deliver buffered input after a viewer
-disconnects. Check the target for delayed key events after disconnect.
-[Verify pacing and load](../verification.md#load-and-backend-adoption)
+The runtime cancels queued input on disconnect and attempts to release held keys
+and mouse buttons. Qualify those behaviors against the actual firmware.
+[Input handling](../operator-guide.md#input-and-recovery-guarantees)

@@ -126,6 +126,8 @@ Configure one HTTPS origin and route it to the two Services on port 8080.
 
 Preserve the browser Origin and WebSocket upgrade and omit URL query strings
 from ingress logs. The gateway checks authorization while relaying the stream.
+Use [cross-site mutual TLS](operator-guide.md#cross-site-gateway-security) when the site
+edge and ConsoleKit are on different networks.
 
 ### Integrate site identity
 
@@ -313,6 +315,8 @@ kubectl -n "$namespace" logs deployment/consolekit-operator --tail=80
 Record the relevant status reasons, checkout and image revisions, and test
 results. Redact cookie values, tickets, BMC credentials and runtime stop
 tokens before sharing diagnostics.
+The operator guide covers [preflight and diagnosis](operator-guide.md#preflight-and-diagnose)
+and [claim recovery](operator-guide.md#recover-a-claim-when-cleanup-is-uncertain).
 
 ## Upgrade and rollback
 

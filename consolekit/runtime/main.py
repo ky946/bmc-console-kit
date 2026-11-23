@@ -11,74 +11,184 @@ from pathlib import Path
 from aiohttp import web
 
 from consolekit.core.backend import Endpoint, UncertainOpen, backend_factory
+from consolekit.runtime.diagnostics import RuntimeFailure, backend_failure
 from consolekit.runtime.rfb import VERSION, HeldInput, RFBError, ServerStream, negotiate, send_input
 
 LOG = logging.getLogger("consolekit.runtime")
+MAX_PENDING_INPUT = 128 * 1024
+
+
+class ViewerReader(asyncio.StreamReader):
+    """Signal peer EOF immediately, including when decoded input is still buffered."""
+
+    def __init__(self):
+        super().__init__(limit=MAX_PENDING_INPUT)
+        self.disconnected = asyncio.Event()
+        self.pending_bytes = 0
+
+    def feed_data(self, data: bytes) -> None:
+        if self.disconnected.is_set():
+            return
+        if self.pending_bytes + len(data) > MAX_PENDING_INPUT:
+            # Closing at the cap keeps transport reads from pausing before EOF,
+            # which could otherwise hide the disconnect behind paced input.
+            self.set_exception(RuntimeFailure("ViewerInputQueueFull"))
+            return
+        self.pending_bytes += len(data)
+        super().feed_data(data)
+
+    async def readexactly(self, size: int) -> bytes:
+        data = await super().readexactly(size)
+        self.pending_bytes -= len(data)
+        return data
+
+    def feed_eof(self):
+        super().feed_eof()
+        self.disconnected.set()
+
+    def set_exception(self, error):
+        super().set_exception(error)
+        self.disconnected.set()
 
 
 class Session:
     def __init__(self, config: dict, credentials: dict[str, str]):
-        self.backend = backend_factory(config["backend"])(
-            Endpoint(**config["endpoint"]), credentials
-        )
+        self.endpoint = Endpoint(**config["endpoint"])
+        if (
+            not isinstance(self.endpoint.address, str)
+            or not self.endpoint.address
+            or type(self.endpoint.port) is not int
+            or not 1 <= self.endpoint.port <= 65535
+            or not isinstance(self.endpoint.path, str)
+            or not self.endpoint.path.startswith("/")
+        ):
+            raise RuntimeFailure("RuntimeConfigurationInvalid")
         self.deadline = datetime.fromisoformat(config["expiresAt"])
+        if self.deadline.utcoffset() is None:
+            raise RuntimeFailure("RuntimeConfigurationInvalid")
         self.stop_token = config.get("stopToken")
+        if config["accessMode"] not in ("ReadOnly", "ReadWrite"):
+            raise RuntimeFailure("RuntimeConfigurationInvalid")
         self.read_only = config["accessMode"] == "ReadOnly"
-        self.key_interval = config.get("keyIntervalMs", 0) / 1000
-        if not 0 <= self.key_interval <= 1:
-            raise ValueError("unsupported key interval")
+        interval = config.get("keyIntervalMs", 0)
+        if type(interval) is not int or not 0 <= interval <= 1000:
+            raise RuntimeFailure("RuntimeConfigurationInvalid")
+        self.key_interval = interval / 1000
+        backend = config["backend"]
+        if not isinstance(backend, str) or not backend:
+            raise RuntimeFailure("RuntimeConfigurationInvalid")
+        try:
+            factory = backend_factory(backend)
+        except Exception as error:
+            raise RuntimeFailure("BackendUnavailable") from error
+        try:
+            self.backend = factory(self.endpoint, credentials)
+        except Exception as error:
+            reason = backend_failure(error)
+            if reason == "BackendOpenFailed":
+                reason = "RuntimeConfigurationInvalid"
+            raise RuntimeFailure(reason) from error
         self.attached = False
         self.safe_to_attach = True
+        self.diagnostic: str | None = None
         self.active: set[asyncio.Task] = set()
         self.draining: set[asyncio.Task] = set()
         self.idle = asyncio.Event()
         self.idle.set()
 
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def report(self, reason: str) -> None:
+        self.diagnostic = reason
+        LOG.warning("ConsoleRuntime reason=%s", reason)
+
+    async def listen(self, host: str, port: int) -> asyncio.Server:
+        def protocol():
+            return asyncio.StreamReaderProtocol(ViewerReader(), self.handle)
+
+        return await asyncio.get_running_loop().create_server(protocol, host, port)
+
+    async def handle(self, reader: ViewerReader, writer: asyncio.StreamWriter) -> None:
         if self.attached or not self.safe_to_attach or datetime.now(UTC) >= self.deadline:
             writer.close()
             return
         task = asyncio.current_task()
         self.attached = True
+        self.diagnostic = None
         self.idle.clear()
         self.active.add(task)
         connection = None
-        opening = False
         held = HeldInput()
-        pumps = []
-        try:
+        pumps: list[asyncio.Task] = []
+
+        async def attach():
+            nonlocal connection
             async with asyncio.timeout(12):
                 # TCP readiness probes must not allocate a remote KVM session.
                 writer.write(VERSION)
                 await writer.drain()
                 if await reader.readexactly(12) != VERSION:
-                    raise RFBError("client RFB version")
-                opening = True
-                connection = await self.backend.open()
+                    raise RuntimeFailure("ViewerHandshakeFailed")
+                if reader.disconnected.is_set():
+                    return
+                try:
+                    connection = await self.backend.open()
+                except (asyncio.CancelledError, UncertainOpen):
+                    self.safe_to_attach = False
+                    raise
+                except Exception as error:
+                    raise RuntimeFailure(backend_failure(error)) from error
                 source = ServerStream(connection)
-                await negotiate(source, reader, writer)
-            pumps = [
-                asyncio.create_task(source.pump(writer)),
+                try:
+                    await negotiate(source, reader, writer)
+                except (EOFError, RFBError) as error:
+                    if reader.disconnected.is_set():
+                        return
+                    raise RuntimeFailure("KVMHandshakeFailed") from error
+
+            pumps.append(asyncio.create_task(source.pump(writer)))
+            pumps.append(
                 asyncio.create_task(
-                    send_input(reader, connection, held, self.read_only, self.key_interval)
-                ),
-            ]
-            await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
-        except UncertainOpen:
-            self.safe_to_attach = False
-            LOG.warning("UpstreamOpenUncertain")
+                    send_input(
+                        reader,
+                        connection,
+                        held,
+                        self.read_only,
+                        self.key_interval,
+                        reader.disconnected,
+                    )
+                )
+            )
+            done, _ = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            for pump in done:
+                pump.result()
+
+        attached = asyncio.create_task(attach())
+        disconnected = asyncio.create_task(reader.disconnected.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (attached, disconnected), return_when=asyncio.FIRST_COMPLETED
+            )
+            if attached in done:
+                attached.result()
+            elif isinstance(error := reader.exception(), RuntimeFailure):
+                self.report(error.reason)
+        except RuntimeFailure as error:
+            self.report(error.reason)
+        except UncertainOpen as error:
+            self.report(backend_failure(error))
         except (EOFError, ConnectionResetError, BrokenPipeError):
             pass
-        except asyncio.CancelledError:
-            if connection is None and opening:
-                self.safe_to_attach = False
-            raise
+        except TimeoutError:
+            self.report("ConsoleHandshakeTimeout")
         except Exception:  # noqa: BLE001
-            LOG.warning("ConsoleTransportFailed")
+            self.report("ConsoleTransportFailed")
         finally:
             self.draining.add(task)
             try:
+                reader.disconnected.set()
                 writer.close()
+                attached.cancel()
+                disconnected.cancel()
+                await asyncio.gather(attached, disconnected, return_exceptions=True)
                 for pump in pumps:
                     pump.cancel()
                 await asyncio.gather(*pumps, return_exceptions=True)
@@ -115,7 +225,7 @@ class Session:
             closed = False
         if not reset or not closed:
             self.safe_to_attach = False
-            LOG.warning("UpstreamCloseUnconfirmed")
+            self.report("UpstreamCloseUnconfirmed")
 
     async def start_management(self, shutdown: asyncio.Event) -> web.AppRunner:
         async def stop(request):
@@ -139,21 +249,34 @@ class Session:
         remaining = (self.deadline - datetime.now(UTC)).total_seconds()
         if remaining <= 0:
             return True
-        server = await asyncio.start_server(self.handle, "0.0.0.0", port)
         management = await self.start_management(shutdown) if self.stop_token else None
+        server = None
         try:
-            async with server:
-                try:
-                    await asyncio.wait_for(shutdown.wait(), timeout=remaining)
-                except TimeoutError:
-                    pass
+            server = await self.listen("0.0.0.0", port)
+            try:
+                await asyncio.wait_for(shutdown.wait(), timeout=remaining)
+            except TimeoutError:
+                pass
+        finally:
+            if server:
                 server.close()
                 await self.stop_connections()
-        finally:
-            server.close()
+                await server.wait_closed()
             if management:
                 await management.cleanup()
         return self.safe_to_attach
+
+
+def load_session(config_path: Path, credentials_dir: Path) -> Session:
+    try:
+        credentials = {
+            name: path.read_text()
+            for name in ("username", "password", "ca.crt")
+            if (path := credentials_dir / name).is_file()
+        }
+        return Session(json.loads(config_path.read_text()), credentials)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RuntimeFailure("RuntimeConfigurationInvalid") from error
 
 
 def main() -> None:
@@ -166,16 +289,16 @@ def main() -> None:
     parser.add_argument("--termination-log", default="/dev/termination-log")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    confirmed = False
     try:
-        credentials = {}
-        for key in ("username", "password", "ca.crt"):
-            path = Path(args.credentials) / key
-            if path.is_file():
-                credentials[key] = path.read_text()
-        session = Session(json.loads(Path(args.config).read_text()), credentials)
+        session = load_session(Path(args.config), Path(args.credentials))
+    except RuntimeFailure as error:
+        LOG.error("ConsoleRuntime reason=%s", error.reason)
+        Path(args.termination_log).write_text("startup-failed:" + error.reason)
+        raise SystemExit(2) from None
+    try:
         confirmed = asyncio.run(session.serve(args.port))
     except Exception:  # noqa: BLE001
-        LOG.error("RuntimeConfigurationOrTransportFailed")
+        confirmed = False
+        LOG.error("ConsoleRuntime reason=RuntimeServeFailed")
     Path(args.termination_log).write_text("cleanup-confirmed" if confirmed else "cleanup-uncertain")
     raise SystemExit(0 if confirmed else 1)

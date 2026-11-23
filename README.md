@@ -51,6 +51,8 @@ make test-unit
   [backend profiles](docs/profiles/README.md).
 - [Graphical validation guide](docs/verification.md) for browser input, expiry,
   reconnect and cleanup checks.
+- [Operator guide](docs/operator-guide.md) for operator tools, claim recovery,
+  backend adoption, and cross-site mutual TLS.
 
 ConsoleKit source is licensed under Apache-2.0. Upstream images, firmware,
 and stock noVNC assets carry their respective licenses.

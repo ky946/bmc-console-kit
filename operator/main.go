@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -92,6 +93,16 @@ func run() error {
 }
 
 func main() {
+	checkSite := flag.String("check-site", "", "validate the rendered site JSON and exit")
+	flag.Parse()
+	if *checkSite != "" {
+		if _, err := loadSite(*checkSite); err != nil {
+			slog.Error("SiteConfigurationInvalid", "error", err)
+			os.Exit(1)
+		}
+		fmt.Println("SiteConfigurationValid")
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("OperatorStopped", "error", err)
 		os.Exit(1)

@@ -40,6 +40,8 @@ class RFBWebSocket:
 
 class AMI:
     def __init__(self, endpoint: Endpoint, credentials: dict[str, str]):
+        if not credentials.get("username") or not credentials.get("password"):
+            raise ValueError("missing BMC credentials")
         address = endpoint.address
         if ":" in address:
             address = f"[{address}]"
@@ -122,7 +124,11 @@ class OpenBMC(AMI):
                     cleaned = await logout()
             else:
                 await client.aclose()
-            if isinstance(error, httpx.HTTPStatusError) and response.status_code in (400, 401, 403):
+            if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (
+                400,
+                401,
+                403,
+            ):
                 raise
             if not cleaned or not isinstance(error, InvalidStatus):
                 raise UncertainOpen from error

@@ -30,7 +30,7 @@ async def runtime(settings, credentials, access):
         },
         credentials,
     )
-    server = await asyncio.start_server(session.handle, "127.0.0.1", 0)
+    server = await session.listen("127.0.0.1", 0)
 
     async def close():
         server.close()

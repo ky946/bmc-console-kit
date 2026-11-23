@@ -52,9 +52,9 @@ async def runtime(backend, *, read_only=False, interval=0):
             },
             {},
         )
-        async with loopback_server(session.handle) as port:
+        async with await session.listen("127.0.0.1", 0) as server:
             try:
-                yield port, fixture, session
+                yield server.sockets[0].getsockname()[1], fixture, session
             finally:
                 await session.stop_connections()
                 assert session.safe_to_attach

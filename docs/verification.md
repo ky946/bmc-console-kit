@@ -49,3 +49,6 @@ a connection over the limit is refused and the freed slot can be reused.
 Compare revisions with the same fixture, dependency versions and CPU allocation.
 Check the exact input on the target firmware when choosing a
 [key interval](profiles/README.md#keyboard-pacing).
+
+Run `make test-backend` to install the example backend in a fresh environment
+and check plugin discovery, input and cleanup. [Backend adoption](operator-guide.md#adopt-a-backend)

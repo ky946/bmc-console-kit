@@ -21,6 +21,7 @@ gateway = ["kubernetes>=32,<36"]
 [project.scripts]
 consolekit-runtime = "consolekit.runtime.main:main"
 consolekit-gateway = "consolekit.gateway.app:main"
+consolekit-ctl = "consolekit.cli:main"
 
 [project.entry-points."consolekit.backends.v1"]
 ami = "consolekit.backends.websocket:AMI"

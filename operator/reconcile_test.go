@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -218,8 +219,22 @@ func TestReconcileRecoversPodCreateWithoutDuplicatingAttempt(t *testing.T) {
 			} else {
 				reconcileState(t, &r, obj, "Closing", "RuntimeMissingAfterAttempt")
 				reconcileState(t, &r, obj, "Closing", "RuntimeCleanupUnknown")
-				if _, err := r.claim(ctx, obj, site.Bindings[0].Target, false); err != nil {
+				target := site.Bindings[0].Target
+				claim, err := r.claim(ctx, obj, target, false)
+				if err != nil {
 					t.Fatalf("uncertain create must retain the claim: %v", err)
+				}
+				claim.Data["cleanup"] = "confirmed"
+				claim.Data["recoveryEvidence"] = "example-recovery"
+				if err := kube.Update(ctx, claim); err != nil {
+					t.Fatal(err)
+				}
+				reconcileState(t, &r, obj, "Closed", "CleanupConfirmed")
+				next := obj.DeepCopy()
+				next.SetName("next")
+				next.SetUID("next-session")
+				if _, err := r.claim(ctx, next, target, true); err != nil {
+					t.Fatalf("verified recovery should allow a new session: %v", err)
 				}
 			}
 			if creates != 1 {
@@ -234,11 +249,14 @@ func TestExpiredSessionReleasesClaimOnlyAfterConfirmedRuntimeCleanup(t *testing.
 		name          string
 		podUID        string
 		message       string
+		exitCode      int32
 		phase, reason string
 	}{
-		{"confirmed", "runtime-uid", "cleanup-confirmed", "Closed", "CleanupConfirmed"},
-		{"uncertain", "runtime-uid", "cleanup-uncertain", "Closing", "UpstreamCleanupUnknown"},
-		{"replacement", "different-uid", "cleanup-confirmed", "Closing", "RuntimeCleanupUnknown"},
+		{"confirmed", "runtime-uid", "cleanup-confirmed", 0, "Closed", "CleanupConfirmed"},
+		{"uncertain", "runtime-uid", "cleanup-uncertain", 1, "Closing", "UpstreamCleanupUnknown"},
+		{"replacement", "different-uid", "cleanup-confirmed", 0, "Closing", "RuntimeCleanupUnknown"},
+		{"startup failure", "runtime-uid", "startup-failed:BackendUnavailable", 2, "Closed", "BackendUnavailable"},
+		{"unknown startup message", "runtime-uid", "startup-failed:Other", 2, "Closing", "UpstreamCleanupUnknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -248,15 +266,29 @@ func TestExpiredSessionReleasesClaimOnlyAfterConfirmedRuntimeCleanup(t *testing.
 			pod := &core.Pod{ObjectMeta: childMeta(obj, runtimeName(obj.GetUID()), nil)}
 			pod.UID = types.UID(tc.podUID)
 			pod.Status.Phase = core.PodSucceeded
+			if tc.exitCode != 0 {
+				pod.Status.Phase = core.PodFailed
+			}
 			pod.Status.ContainerStatuses = []core.ContainerStatus{{
 				Name: "runtime",
 				State: core.ContainerState{Terminated: &core.ContainerStateTerminated{
-					ExitCode: 0, Message: tc.message,
+					ExitCode: tc.exitCode, Message: tc.message,
 				}},
 			}}
 			secret := sessionSecret(obj)
+			interrupted := false
+			stopBeforeSecretDeletion := tc.name == "startup failure"
 			kube := fake.NewClientBuilder().WithObjects(obj, pod, secret).
-				WithStatusSubresource(resource("ConsoleSession")).Build()
+				WithStatusSubresource(resource("ConsoleSession")).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+						if _, ok := obj.(*core.Secret); ok && stopBeforeSecretDeletion && !interrupted {
+							interrupted = true
+							return errors.New("interrupted cleanup")
+						}
+						return c.Delete(ctx, obj, opts...)
+					},
+				}).Build()
 			r := SessionReconciler{client: kube, namespace: testNamespace, site: site}
 			target := site.Bindings[0].Target
 			claim, err := r.claim(ctx, obj, target, true)
@@ -267,6 +299,12 @@ func TestExpiredSessionReleasesClaimOnlyAfterConfirmedRuntimeCleanup(t *testing.
 			claim.Data["podUID"] = "runtime-uid"
 			if err := kube.Update(ctx, claim); err != nil {
 				t.Fatal(err)
+			}
+			if stopBeforeSecretDeletion {
+				key := client.ObjectKeyFromObject(obj)
+				if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err == nil || !interrupted {
+					t.Fatalf("expected interrupted cleanup, got %v", err)
+				}
 			}
 
 			current := reconcileState(t, &r, obj, tc.phase, tc.reason)

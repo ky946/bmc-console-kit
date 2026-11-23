@@ -56,6 +56,7 @@ installed in the existing conductor image.
 | --- | --- | --- |
 | `make test-unit` | CPU workstation with the development tools | Session lifecycle, admission, proxy ownership, RFB handling, gateway and backend behavior with local fixtures. |
 | [`make test-load`](verification.md#load-and-backend-adoption) | CPU workstation with the development tools | Concurrent loopback RFB streams, reconnects, pacing, and gateway socket limits. |
+| [`make test-backend`](operator-guide.md#adopt-a-backend) | CPU workstation with uv and Python 3.12 | Build and install a separate backend wheel, then exercise its entry point and console transport in a fresh environment. |
 | [Browser fixture](firmware.md#fixture-smoke-test) | Docker with Compose and Playwright Chromium | Stock noVNC shows the fixture framebuffer, types `KIT42` once, and reconnects. |
 | [Chart lint and render](#check-the-charts) | Helm 3 | Both workload configurations render, along with the CRDs. |
 | [CRD API integration](#test-the-crds) | Go and Kubernetes envtest binaries | The API server installs both CRDs, accepts valid resources and status updates, and enforces the lifecycle rules. |

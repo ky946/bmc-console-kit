@@ -15,6 +15,10 @@ general:
   keysSecretName: ""
   settingsSecretName: ""
   credentialsSecretName: ""
+  mtls:
+    enabled: false
+    secretName: ""
+    peerNames: []
 ironic:
   enabled: false
   serviceAccountName: ""

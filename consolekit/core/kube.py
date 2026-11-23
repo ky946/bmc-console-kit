@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 
 from kubernetes import client, config
@@ -20,6 +21,18 @@ def stable_name(*parts: str) -> str:
 
 def runtime_name(uid: str) -> str:
     return "ck-run-" + hashlib.sha256(uid.encode()).hexdigest()[:32]
+
+
+def claim_name(target: dict) -> str:
+    # Match the operator's encoding/json serialization of its Target struct.
+    canonical = json.dumps(
+        {"authorityRef": target["authorityRef"], "id": target["id"]},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    for char in "<>&\u2028\u2029":
+        canonical = canonical.replace(char, f"\\u{ord(char):04x}")
+    return "ck-claim-" + hashlib.sha256(canonical.encode()).hexdigest()[:48]
 
 
 def session_document(name, binding, access, duration, annotations=None):
@@ -53,11 +66,12 @@ def ready(session: dict) -> bool:
 
 
 class Sessions:
-    def __init__(self, namespace: str):
-        config.load_incluster_config()
+    def __init__(self, namespace: str, api_client=None):
+        if api_client is None:
+            config.load_incluster_config()
         self.namespace = namespace
-        self.objects = client.CustomObjectsApi()
-        self.core = client.CoreV1Api()
+        self.objects = client.CustomObjectsApi(api_client)
+        self.core = client.CoreV1Api(api_client)
 
     def get(self, name: str) -> dict:
         return self.objects.get_namespaced_custom_object(
