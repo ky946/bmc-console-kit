@@ -1,0 +1,32 @@
+{
+  "origin": "https://console.example.org",
+  "namespace": "consolekit",
+  "entryPointRef": "inventory",
+  "targets": {
+    "node-001": {
+      "subjects": ["site-operator"],
+      "accessModes": ["ReadOnly"],
+      "credentialsDirectory": "/var/run/consolekit/inventory",
+      "binding": {
+        "sourceRef": {
+          "kind": "inventory",
+          "deploymentID": "site-inventory",
+          "resourceID": "node-001"
+        },
+        "targetRef": {"authorityRef": "site-inventory", "id": "node-001"},
+        "entryPointRef": "inventory",
+        "backend": "ami",
+        "profileRef": "reviewed-ami-v1",
+        "endpoint": {
+          "address": "192.0.2.20",
+          "port": 443,
+          "path": "/kvm/0",
+          "server_name": "bmc.example.org"
+        },
+        "maxDurationSeconds": 300,
+        "readOnly": true,
+        "keyIntervalMs": 0
+      }
+    }
+  }
+}

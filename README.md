@@ -25,19 +25,32 @@ The operator and CRDs are pre-release. An RFB listener can be ready before a bro
 negotiated console access. Production support for a BMC model requires a close
 and input test on the exact firmware.
 
-- [Deploy on Kubernetes](docs/deployment.md)
-- [Local fixture and firmware testing](docs/firmware.md)
-- [Pre-release validation](docs/verification.md)
-- [Backend and adapter interfaces](contracts/README.md)
-- [Example site policy](docs/examples/site-values.yaml)
+## Start here
 
-## Development
+From the repository root, use Python 3.12, uv, Go 1.23.1 or newer, and Make
+to set up the checkout and run the unit tests.
 
-Install Go 1.23 or newer and uv with Python 3.12. Run `make test-unit` with
-both languages available. Container builds use the root Dockerfile targets
-`runtime` and `gateway`, plus the Dockerfile in `operator/`. Publish reviewed
-images to a registry your cluster trusts and pin the workload and backend
-images by digest.
+```sh
+uv sync --locked --python 3.12 --all-extras
+make test-unit
+```
+
+- [Development guide](docs/development.md) for the code map, image builds,
+  targeted checks, and a test matrix.
+- [Local browser quickstart](docs/firmware.md#fixture-smoke-test) for a
+  disposable graphical console using Docker Compose and stock noVNC.
+- [Kubernetes deployment](docs/deployment.md) for Helm installation,
+  Ironic and general BMC configuration, verification, and rollback.
+- [OpenBMC firmware qualification](docs/firmware.md#required-openbmc-reference-test)
+  and [OpenBMC use cases](docs/openbmc.md).
+- [Test your firmware without a physical node](docs/firmware-emulation.md)
+  for the emulator setup and a worked OpenBMC example.
+- [Test a deployed lab BMC](docs/firmware.md#other-firmware) for direct
+  ConsoleKit runtime validation against an existing endpoint.
+- [Backend and adapter interfaces](contracts/README.md) and
+  [backend profiles](docs/profiles/README.md).
+- [Graphical validation guide](docs/verification.md) for browser input, expiry,
+  reconnect and cleanup checks.
 
 ConsoleKit source is licensed under Apache-2.0. Upstream images, firmware,
 and stock noVNC assets carry their respective licenses.

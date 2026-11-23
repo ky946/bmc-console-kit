@@ -1,8 +1,14 @@
-.PHONY: test-unit test-firmware
+.PHONY: test-unit test-crds test-load test-firmware
 test-unit:
 	uv run --locked --all-extras pytest -q
 	uv run --locked --all-extras ruff check .
 	cd operator && go test ./...
+
+test-crds:
+	cd operator && go test -tags=integration -count=1 -run '^TestCRDSchemas$$' -v .
+
+test-load:
+	uv run --locked --all-extras python -m tests.load
 
 test-firmware:
 ifdef FIRMWARE_PROFILE

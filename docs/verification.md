@@ -18,5 +18,34 @@ interfaces your deployment exposes.
    Check pre-OS display, input and disconnect on the intended hardware
    whenever those behaviors depend on the host's video or input devices.
 
-Use the [Kubernetes deployment guide](deployment.md) to open the same fixture
-through the inventory gateway or Ironic proxy. Confirm cleanup after close.
+## Kubernetes and Ironic
+
+Install the charts on a disposable cluster. Follow the
+[installation checks](deployment.md#verify-the-installation) to verify
+admission, target ownership, the proxy route and cleanup. Test both
+`External` and `Managed` modes if you offer both. Use a viewer URL issued by
+Ironic or the deployment's Horizon panel and open it through the configured
+ingress. Check a visible screen change through the original browser socket
+before and after a proxy rollout.
+
+## Ironic expiry compatibility
+
+Automatic retirement of an enabled console after the runtime expires
+requires a conductor that checks the provider's `is_stopped()` hook.
+Set a short lifetime on a disposable target. Keep a viewer attached until
+expiry, then poll Ironic and the matching ConsoleSession. Expect the stream
+to close and Ironic to report the console disabled. Enable the console again
+and verify a fresh session UID and a working viewer. Confirm the retired
+URL cannot attach to the replacement. If the conductor leaves the console
+enabled, explicitly disable it before enabling it again.
+[Ironic console commands](deployment.md#exercise-the-ironic-api) ·
+[Upstream stopped-container change](https://github.com/openstack/ironic/commit/a106aaafa0cf179969a0b98f303680bd3d50badd)
+
+## Load and backend adoption
+
+Run `make test-load` to exercise concurrent loopback RFB streams, reconnects,
+keyboard pacing and the viewer limit. Confirm that frames remain ordered,
+a connection over the limit is refused and the freed slot can be reused.
+Compare revisions with the same fixture, dependency versions and CPU allocation.
+Check the exact input on the target firmware when choosing a
+[key interval](profiles/README.md#keyboard-pacing).

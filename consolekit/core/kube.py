@@ -144,7 +144,7 @@ class Sessions:
             self.namespace,
             PLURAL,
             metadata["name"],
-            client.V1DeleteOptions(
+            body=client.V1DeleteOptions(
                 preconditions=client.V1Preconditions(
                     uid=metadata["uid"], resource_version=metadata["resourceVersion"]
                 )

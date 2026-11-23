@@ -1,0 +1,39 @@
+operator:
+  image: registry.example.org/consolekit/operator@sha256:REPLACE_DIGEST
+  admission:
+    tlsSecretName: consolekit-admission-tls
+    caBundle: REPLACE_BASE64_CA
+site:
+  backends:
+    ami:
+      contract: v1
+      image: registry.example.org/consolekit/runtime@sha256:REPLACE_DIGEST
+  entryPoints:
+    ironic:
+      serviceAccount: ironic-conductor
+      proxyPeers:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ironic-novncproxy
+  bindings:
+    - sourceRef:
+        kind: ironic
+        deploymentID: site-ironic
+        resourceID: 00000000-0000-4000-8000-000000000001
+      targetRef:
+        authorityRef: site-inventory
+        id: node-001
+      entryPointRef: ironic
+      backend: ami
+      profileRef: reviewed-ami-v1
+      endpoint:
+        address: 192.0.2.20
+        port: 443
+        path: /kvm/0
+        server_name: bmc.example.org
+      maxDurationSeconds: 300
+      readOnly: true
+      keyIntervalMs: 0
+ironic:
+  enabled: true
+  serviceAccountName: ironic-conductor

@@ -1,10 +1,13 @@
 import asyncio
 import struct
 from contextlib import suppress
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
-from consolekit.runtime.rfb import HeldInput, RFBError, client_message, send_input
+from consolekit.runtime import rfb
+from consolekit.runtime.rfb import HeldInput, RFBError, ServerStream, client_message, send_input
 
 
 class Capture:
@@ -48,3 +51,88 @@ async def test_unrecognized_input_fails_closed():
     reader.feed_eof()
     with pytest.raises(RFBError, match="encoding list"):
         await client_message(reader)
+
+
+async def test_handshake_preserves_first_server_payload_across_frame_boundaries():
+    server_init = b"server-init"
+    connection = Mock(
+        read=AsyncMock(
+            side_effect=[
+                rfb.VERSION[:5],
+                rfb.VERSION[5:] + b"\x01\x01",
+                bytes(4) + server_init,
+                b"",
+            ]
+        ),
+        send=AsyncMock(),
+    )
+    source = ServerStream(connection)
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"\x01\x00")
+    writer = Mock(drain=AsyncMock())
+
+    await rfb.negotiate(source, reader, writer)
+    await source.pump(writer)
+
+    assert connection.send.await_args_list == [call(rfb.VERSION), call(b"\x01"), call(b"\x01")]
+    assert writer.write.call_args_list == [call(b"\x01\x01"), call(bytes(4)), call(server_init)]
+
+
+@pytest.mark.parametrize(
+    ("replies", "reason"),
+    [
+        ([b"RFB 003.003\n"], "version"),
+        ([rfb.VERSION + b"\x01\x02"], "security type"),
+        ([rfb.VERSION + b"\x01\x01" + b"\x00\x00\x00\x01"], "security result"),
+    ],
+)
+async def test_handshake_rejects_unsupported_upstream(replies, reason):
+    connection = Mock(read=AsyncMock(side_effect=replies), send=AsyncMock())
+    writer = Mock(drain=AsyncMock())
+
+    with pytest.raises(RFBError, match=reason):
+        await rfb.negotiate(ServerStream(connection), asyncio.StreamReader(), writer)
+
+    writer.write.assert_not_called()
+
+
+async def test_key_interval_delays_keydowns_and_preserves_releases(monkeypatch):
+    clock = 0.0
+    observed = []
+    reader = asyncio.StreamReader()
+    messages = [key(1, "A"), key(0, "A"), key(1, "B"), key(0, "B")]
+    reader.feed_data(b"".join(messages))
+    reader.feed_eof()
+
+    async def sleep(delay):
+        nonlocal clock
+        clock += delay
+
+    async def send(message):
+        observed.append((clock, message))
+
+    loop = SimpleNamespace(time=lambda: clock)
+    monkeypatch.setattr(rfb, "asyncio", SimpleNamespace(get_running_loop=lambda: loop, sleep=sleep))
+    held = HeldInput()
+
+    with pytest.raises(asyncio.IncompleteReadError):
+        await send_input(reader, SimpleNamespace(send=send), held, False, 0.25)
+
+    assert observed == list(zip([0, 0, 0.25, 0.25], messages, strict=True))
+    assert held.keys == {}
+
+
+async def test_disconnect_releases_outstanding_extended_key():
+    key_down = struct.pack("!BBHII", 255, 0, 1, ord("A"), 30)
+    key_up = struct.pack("!BBHII", 255, 0, 0, ord("A"), 30)
+    reader = asyncio.StreamReader()
+    reader.feed_data(key_down)
+    reader.feed_eof()
+    capture = Capture()
+    held = HeldInput()
+
+    with pytest.raises(asyncio.IncompleteReadError):
+        await send_input(reader, capture, held, False, 0)
+    await held.release(capture)
+
+    assert capture.messages == [key_down, key_up]
