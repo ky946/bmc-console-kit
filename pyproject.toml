@@ -3,12 +3,15 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "consolekit"
+name = "bmc-console-kit"
 version = "0.1.0a1"
 description = "Bare-metal console toolkit for Kubernetes"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{name = "Tim CC Huang", email = "Tim_CC_Huang@wistron.com"}]
 dependencies = [
+  "asyncssh>=2.21,<3",
   "aiohttp>=3.11,<4",
   "httpx>=0.28,<0.29",
   "websockets>=15,<16",
@@ -19,27 +22,53 @@ kubernetes = ["kubernetes>=32,<36"]
 gateway = ["kubernetes>=32,<36"]
 
 [project.scripts]
-consolekit-runtime = "consolekit.runtime.main:main"
-consolekit-gateway = "consolekit.gateway.app:main"
-consolekit-ctl = "consolekit.cli:main"
+consolekit-runtime = "bmc_console_kit.runtime.main:main"
+consolekit-gateway = "bmc_console_kit.gateway.app:main"
+consolekit-ctl = "bmc_console_kit.cli:main"
 
 [project.entry-points."consolekit.backends.v1"]
-ami = "consolekit.backends.websocket:AMI"
-openbmc = "consolekit.backends.websocket:OpenBMC"
-rfb-fixture = "consolekit.backends.fixture:FixtureBackend"
+ami = "bmc_console_kit.backends.websocket:AMI"
+openbmc = "bmc_console_kit.backends.websocket:OpenBMC"
+rfb-fixture = "bmc_console_kit.backends.fixture:FixtureBackend"
+
+[project.entry-points."consolekit.serial.v1"]
+serial-rfc2217 = "bmc_console_kit.backends.rfc2217:RFC2217"
+serial-tcp = "bmc_console_kit.backends.serial:TCP"
+openbmc-ssh = "bmc_console_kit.backends.serial:SSH"
+openbmc-serial = "bmc_console_kit.backends.websocket:OpenBMC"
+nico-ssh = "bmc_console_kit.backends.serial:NICoSSH"
+serial-ipmi = "bmc_console_kit.backends.sol:IPMISOL"
+
+[project.entry-points."ironic.hardware.types"]
+consolekit-redfish = "bmc_console_kit.integrations.ironic_serial:SerialRedfishHardware"
+consolekit-ipmi = "bmc_console_kit.integrations.ironic_serial:SerialIPMIHardware"
+
+[project.entry-points."ironic.hardware.interfaces.console"]
+consolekit-serial = "bmc_console_kit.integrations.ironic_serial:SerialConsole"
 
 [project.entry-points."ironic.console.container"]
-consolekit = "consolekit.integrations.ironic:Provider"
+consolekit = "bmc_console_kit.integrations.ironic:Provider"
 
 [dependency-groups]
-dev = ["pytest>=8,<9", "pytest-asyncio>=0.25,<1", "ruff>=0.11,<1"]
+dev = [
+    "coverage>=7.10,<8",
+    "jsonschema>=4.23,<5",
+    "pytest>=8,<9",
+    "pytest-asyncio>=0.25,<1",
+    "ruff>=0.11,<1",
+]
 
 [tool.hatch.build.targets.wheel]
-packages = ["consolekit"]
+packages = ["bmc_console_kit"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["bmc_console_kit"]
+patch = ["subprocess"]
 
 [tool.ruff]
 line-length = 100

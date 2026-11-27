@@ -156,7 +156,7 @@ webhooks:
         expression: >-
           request.userInfo.username in {{- $accounts := list }}
           {{- range $_, $entry := .Values.site.entryPoints }}
-          {{- $accounts = append $accounts (printf "system:serviceaccount:%s:%s" $.Release.Namespace $entry.serviceAccount) }}
+          {{- $accounts = append $accounts (printf "system:serviceaccount:%s:%s" (default $.Release.Namespace $entry.serviceAccountNamespace) $entry.serviceAccount) }}
           {{- end }}
           {{ $accounts | toJson }}
     clientConfig:

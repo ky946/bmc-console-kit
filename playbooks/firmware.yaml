@@ -1,0 +1,44 @@
+---
+- hosts: all
+  environment: "{{ consolekit_test_environment }}"
+  tasks:
+    - name: Install QEMU and firmware test dependencies
+      become: true
+      ansible.builtin.apt:
+        name: [binutils, curl, openssl, qemu-system-arm, qemu-system-x86]
+        install_recommends: false
+        state: present
+
+    - name: Create a temporary directory for the disposable OpenBMC guests
+      ansible.builtin.tempfile:
+        state: directory
+      register: firmware_login
+
+    - name: Exercise reference firmware
+      block:
+        # These are the upstream defaults for the local QEMU reference images.
+        - name: Write the disposable firmware login files
+          ansible.builtin.copy:
+            content: "{{ item.value }}"
+            dest: "{{ firmware_login.path }}/{{ item.name }}"
+            mode: "0600"
+          loop:
+            - {name: username, value: root}
+            - {name: password, value: "0penBmc"}
+          no_log: true
+
+        - name: Run graphical and serial firmware tests
+          ansible.builtin.command:
+            argv:
+              - make
+              - "{{ item }}"
+              - "FIRMWARE_CREDENTIALS={{ firmware_login.path }}"
+            chdir: "{{ zuul.project.src_dir }}"
+          loop:
+            - test-firmware
+            - test-firmware-serial
+      always:
+        - name: Remove the disposable guest login files
+          ansible.builtin.file:
+            path: "{{ firmware_login.path }}"
+            state: absent

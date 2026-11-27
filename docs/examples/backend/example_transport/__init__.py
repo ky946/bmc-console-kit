@@ -2,7 +2,7 @@
 
 import asyncio
 
-from consolekit.core.backend import Endpoint
+from bmc_console_kit.core.backend import Endpoint
 
 
 class Connection:

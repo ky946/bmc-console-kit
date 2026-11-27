@@ -1,0 +1,19 @@
+---
+- project:
+    check:
+      jobs:
+        - bmc-console-kit-unit
+        - bmc-console-kit-charts
+        - bmc-console-kit-transports:
+            voting: false
+    gate:
+      jobs:
+        - bmc-console-kit-unit
+        - bmc-console-kit-charts
+    periodic:
+      jobs:
+        - bmc-console-kit-openbmc
+        - bmc-console-kit-transports
+    experimental:
+      jobs:
+        - bmc-console-kit-openbmc

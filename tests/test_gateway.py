@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -9,10 +10,63 @@ import pytest
 from aiohttp import web
 from kubernetes.client.exceptions import ApiException
 
-from consolekit.core.kube import Sessions, runtime_name, session_document, stable_name
-from consolekit.gateway import app, auth
+from bmc_console_kit.core.kube import Sessions, runtime_name, session_document, stable_name
+from bmc_console_kit.gateway import app, auth
 
 NOW = 1_800_000_000
+
+
+def test_projected_inventory_reads_each_revision_and_refuses_unavailable_data(
+    gateway, tmp_path, monkeypatch
+):
+    path = tmp_path / "gateway.json"
+    gateway.settings_path = path
+    path.symlink_to("..data/gateway.json")
+    for revision, mode in (("v1", "a"), ("v2", "b")):
+        directory = tmp_path / revision
+        directory.mkdir()
+        data = directory / "gateway.json"
+        data.write_text(json.dumps({"targets": {"uart": mode}}))
+        os.utime(data, ns=(10**18, 10**18))
+    current = tmp_path / "..data"
+    current.symlink_to("v1")
+    parse = Mock(wraps=json.loads)
+    monkeypatch.setattr(json, "loads", parse)
+    assert gateway.inventory() == gateway.inventory() == {"uart": "a"}
+    assert parse.call_count == 1
+    next_link = tmp_path / "..data-new"
+    next_link.symlink_to("v2")
+    next_link.replace(current)
+    assert gateway.inventory() == {"uart": "b"}
+    assert parse.call_count == 2
+    path.write_text("{")
+    with pytest.raises(RuntimeError, match="InventoryUnavailable"):
+        gateway.inventory()
+    path.write_text('{"targets": []}')
+    with pytest.raises(RuntimeError, match="InventoryUnavailable"):
+        gateway.inventory()
+    path.write_text('{"targets": {}}')
+    assert gateway.inventory() == {}
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        gateway.inventory()
+
+
+def test_inventory_rejects_edit_during_read(gateway, tmp_path, monkeypatch):
+    path = gateway.settings_path = tmp_path / "gateway.json"
+    path.write_text('{"targets":{"old":1}}')
+    load = json.load
+
+    def changed(stream):
+        settings = load(stream)
+        path.write_text('{"targets":{}}')
+        return settings
+
+    monkeypatch.setattr(json, "load", changed)
+    with pytest.raises(RuntimeError, match="InventoryUnavailable"):
+        gateway.inventory()
+    monkeypatch.setattr(json, "load", load)
+    assert gateway.inventory() == {}
 
 
 @pytest.fixture
@@ -233,3 +287,81 @@ async def test_gateway_errors_keep_kubernetes_details_out_of_response():
     assert response.status == 503
     assert json.loads(response.text) == {"error": "SessionRequestFailed"}
     assert response.headers["Cache-Control"] == "no-store"
+
+
+async def test_nico_emulated_tenant_binding_delegates_only_instance_identity(
+    gateway, session, tmp_path
+):
+    from tests.test_serial import INSTANCE
+
+    target = gateway.targets["node"]
+    (tmp_path / "ssh-key").write_text("fixture-tenant-key")
+    (tmp_path / "known_hosts").write_text("verified-fixture-host")
+    target.update(
+        allocationID=INSTANCE,
+        tenantID="tenant-a",
+        grantRevision="1",
+        grantExpiresAt=NOW + 60,
+        instance={
+            "id": INSTANCE,
+            "tenantId": "tenant-a",
+            "serialConsoleUrl": f"ssh://{INSTANCE}@ssh.example",
+        },
+    )
+    target["binding"].update(
+        consoleType="Serial",
+        backend="nico-ssh",
+        endpoint={
+            "address": "192.0.2.10",
+            "port": 22,
+            "path": "/" + INSTANCE,
+            "server_name": "ssh.example",
+        },
+    )
+    request = browser_request(gateway, session)
+    request.json = AsyncMock(return_value={"target": "node", "consoleType": "Serial"})
+    gateway.sessions.create.return_value = session
+    assert (await gateway.create(request)).status == 202
+    secrets = gateway.sessions.install_secret.call_args.args[1]
+    assert secrets == {
+        "username": INSTANCE,
+        "ssh-key": "fixture-tenant-key",
+        "known_hosts": "verified-fixture-host",
+    }
+    target["instance"]["tenantId"] = "tenant-b"
+    with pytest.raises(ValueError, match="mismatch"):
+        await gateway.create(request)
+    assert gateway.sessions.create.call_count == 1
+
+
+async def test_serial_history_withdrawal_before_response(gateway, session, monkeypatch):
+    target = gateway.targets["node"]
+    target["binding"]["consoleType"] = "Serial"
+    target.update(
+        allocationID="allocation",
+        grantRevision="1",
+        grantExpiresAt=NOW + 60,
+        historySubjects=["operator"],
+    )
+    session["spec"]["consoleType"] = "Serial"
+    session["metadata"]["annotations"].update(
+        {"consolekit.io/inventory-target": "node", "consolekit.io/allocation": "allocation"}
+    )
+    session["status"]["endpoint"].update(port=5901, transport="serial-gateway-v1")
+    gateway.sessions.get.return_value = session
+    request = browser_request(gateway, session)
+    request.method = "GET"
+    stream = asyncio.StreamReader()
+    writer = Mock()
+
+    async def receive_command(reader, writer, verb):
+        # The UART buffer is already in flight when the portal withdraws history access.
+        target["historySubjects"].clear()
+        stream.feed_data(b"fixture-history")
+        stream.feed_eof()
+
+    monkeypatch.setattr(gateway, "serial_command", receive_command)
+    monkeypatch.setattr(app.asyncio, "open_connection", AsyncMock(return_value=(stream, writer)))
+    with pytest.raises(web.HTTPForbidden):
+        await gateway.history(request)
+    writer.close.assert_called_once()

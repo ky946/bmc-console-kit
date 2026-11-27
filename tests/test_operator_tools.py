@@ -2,6 +2,7 @@ import asyncio
 import json
 import ssl
 import sys
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -10,11 +11,11 @@ import httpx
 import pytest
 from kubernetes.client.exceptions import ApiException
 
-from consolekit import cli
-from consolekit.client import ConsoleAPIError, ConsoleClient
-from consolekit.core.kube import claim_name, runtime_name
-from consolekit.recovery import RecoveryError, diagnose, recover
-from consolekit.runtime.main import main as runtime_main
+from bmc_console_kit import cli
+from bmc_console_kit.client import ConsoleAPIError, ConsoleClient
+from bmc_console_kit.core.kube import claim_name, runtime_name
+from bmc_console_kit.recovery import RecoveryError, diagnose, recover
+from bmc_console_kit.runtime.main import main as runtime_main
 from tests.load import runtime
 
 NAME = "ck-" + "a" * 48
@@ -95,16 +96,58 @@ def test_sdk_and_cli_keep_existing_inventory_contract(monkeypatch, tmp_path, cap
         "durationSeconds": 120,
     }
 
-    with ConsoleClient(ORIGIN, "fixture-user") as client:
-        assert client.wait(NAME, "Ready")["phase"] == "Ready"
-        client.ticket(NAME)
-        client.request_close(NAME)
+    for command in (["status"], ["wait", "Ready"], ["ticket"], ["close"]):
+        action, *extra = command
+        cli.main([action, NAME, *extra, "--origin", ORIGIN, "--identity-file", str(identity)])
+        assert json.loads(capsys.readouterr().out)["name"] == NAME
     assert [(r.method, r.url.path) for r in requests] == [
         ("POST", "/v1/sessions"),
+        ("GET", f"/v1/sessions/{NAME}"),
         ("GET", f"/v1/sessions/{NAME}"),
         ("POST", f"/v1/sessions/{NAME}/ticket"),
         ("DELETE", f"/v1/sessions/{NAME}"),
     ]
+
+
+@pytest.mark.parametrize("failure", ["malformed", "array", "transport"])
+def test_sdk_unavailable_hides_transport_and_payload_details(monkeypatch, failure):
+    def respond(request):
+        if failure == "transport":
+            raise httpx.ConnectError("private routing detail", request=request)
+        if failure == "array":
+            return httpx.Response(200, json=["private response"])
+        return httpx.Response(200, text="private malformed response")
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(respond), **kw)
+    )
+    with ConsoleClient(ORIGIN, "fixture-user") as client:
+        with pytest.raises(ConsoleAPIError, match="^Console API unavailable$") as error:
+            client.status(NAME)
+        assert error.value.status is None
+
+
+def test_wait_bounds_requests_and_stops_polling_at_deadline(monkeypatch):
+    now = 0
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    request = Mock(return_value={"phase": "Closing"})
+    monkeypatch.setattr(
+        "bmc_console_kit.client.time", SimpleNamespace(monotonic=lambda: now, sleep=advance)
+    )
+    with ConsoleClient(ORIGIN, "fixture-user") as client:
+        monkeypatch.setattr(client, "_request", request)
+        with pytest.raises(TimeoutError, match="did not converge"):
+            client.wait(NAME, "Closed", timeout=1.25)
+        assert [call.kwargs["timeout"] for call in request.call_args_list] == [1.25, 0.25]
+        assert now == 1.25
+        with pytest.raises(RuntimeError, match="closed before readiness"):
+            client.wait(NAME, "Ready")
+        assert now == 1.25
 
 
 def test_sdk_preserves_public_http_status_without_response_details(monkeypatch):
@@ -121,7 +164,21 @@ def test_sdk_preserves_public_http_status_without_response_details(monkeypatch):
 
 @pytest.mark.parametrize(
     "change",
-    [{"keyIntervalMs": 1001}, {"expiresAt": "2000-01-01"}, {"backend": "missing-fixture"}],
+    [
+        {"keyIntervalMs": 1001},
+        {"expiresAt": "2000-01-01"},
+        {"backend": "missing-fixture"},
+        {"transport": "serial-raw"},
+        {"historySeconds": 30},
+        {"consoleType": "Serial", "backend": "serial-tcp", "transport": "rfb-3.8-none"},
+        {"consoleType": "Serial", "backend": "serial-tcp", "transport": "typo"},
+        {
+            "consoleType": "Serial",
+            "backend": "serial-tcp",
+            "transport": "serial-raw",
+            "historySeconds": 1,
+        },
+    ],
 )
 def test_preflight_reports_redacted_config_and_backend_failures(tmp_path, capsys, change):
     settings = {
@@ -139,7 +196,9 @@ def test_preflight_reports_redacted_config_and_backend_failures(tmp_path, capsys
     report = json.loads(capsys.readouterr().out)
     assert report == {
         "ok": False,
-        "reason": "BackendUnavailable" if "backend" in change else "RuntimeConfigurationInvalid",
+        "reason": "BackendUnavailable"
+        if change.get("backend") == "missing-fixture"
+        else "RuntimeConfigurationInvalid",
     }
 
 
@@ -227,6 +286,28 @@ def test_recovery_dry_run_then_updates_only_uid_fenced_claim(awaiting_cleanup):
         {"op": "add", "path": "/data/recoveryEvidence", "value": "example-recovery"},
         {"op": "add", "path": "/data/cleanup", "value": "confirmed"},
     ]
+
+
+def test_cluster_cli_uses_selected_context_and_requires_explicit_apply(
+    monkeypatch, awaiting_cleanup, capsys
+):
+    api = object()
+    connect = Mock(side_effect=lambda **kwargs: nullcontext(api))
+    sessions = Mock(return_value=awaiting_cleanup)
+    monkeypatch.setattr("kubernetes.config.new_client_from_config", connect)
+    monkeypatch.setattr("bmc_console_kit.core.kube.Sessions", sessions)
+    options = ["--kubeconfig", "fixture.yaml", "--context", "lab", "--namespace", "test"]
+    cli.main(["diagnose", NAME, *options])
+    assert json.loads(capsys.readouterr().out)["claim"]["holder"] == "session-uid"
+    connect.assert_called_once_with(config_file="fixture.yaml", context="lab")
+    sessions.assert_called_once_with("test", api)
+    recovery = ["recover", NAME, "--uid", "session-uid", "--evidence", "example-recovery", *options]
+    cli.main(recovery)
+    assert json.loads(capsys.readouterr().out)["applied"] is False
+    awaiting_cleanup.core.patch_namespaced_config_map.assert_not_called()
+    cli.main([*recovery, "--apply"])
+    assert json.loads(capsys.readouterr().out)["applied"] is True
+    awaiting_cleanup.core.patch_namespaced_config_map.assert_called_once()
 
 
 @pytest.mark.parametrize("change", ["stale-session", "foreign-claim", "running-pod", "other-pod"])

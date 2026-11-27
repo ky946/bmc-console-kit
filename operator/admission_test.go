@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -14,6 +17,45 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestAdmissionHTTPReview(t *testing.T) {
+	obj, site := sessionFixture(t, "inventory", time.Time{})
+	handler := SessionAdmission{Namespace: testNamespace, Site: site}
+	for _, tc := range []struct {
+		actor string
+		allow bool
+	}{
+		{"inventory-adapter", true}, {"ironic-adapter", false},
+	} {
+		review := admission.AdmissionReview{Request: &admission.AdmissionRequest{
+			UID: "request-uid", Namespace: testNamespace, Operation: admission.Create,
+			Resource: meta.GroupVersionResource{Resource: "consolesessions"},
+			UserInfo: auth.UserInfo{Username: "system:serviceaccount:" + testNamespace + ":" + tc.actor},
+			Object:   rawObject(t, obj),
+		}}
+		body, err := json.Marshal(review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/validate", bytes.NewReader(body)))
+		var reply admission.AdmissionReview
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || reply.Response == nil || reply.Response.UID != review.Request.UID || reply.Response.Allowed != tc.allow {
+			t.Fatalf("unexpected review for %s: %+v", tc.actor, reply.Response)
+		}
+		if !tc.allow && (reply.Response.Result == nil || reply.Response.Result.Code != http.StatusForbidden) {
+			t.Fatal("missing admission denial")
+		}
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/validate", bytes.NewBufferString("{}")))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatal("accepted review without request")
+	}
+}
 
 func rawObject(t *testing.T, obj any) runtime.RawExtension {
 	t.Helper()

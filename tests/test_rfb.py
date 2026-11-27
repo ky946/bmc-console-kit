@@ -6,8 +6,14 @@ from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
-from consolekit.runtime import rfb
-from consolekit.runtime.rfb import HeldInput, RFBError, ServerStream, client_message, send_input
+from bmc_console_kit.runtime import rfb
+from bmc_console_kit.runtime.rfb import (
+    HeldInput,
+    RFBError,
+    ServerStream,
+    client_message,
+    send_input,
+)
 
 
 class Capture:

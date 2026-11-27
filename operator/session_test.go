@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	core "k8s.io/api/core/v1"
@@ -10,6 +12,41 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+type runtimeTransport func(*http.Request) (*http.Response, error)
+
+func (f runtimeTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestRequestStopUsesRuntimeSettings(t *testing.T) {
+	key := types.NamespacedName{Namespace: testNamespace, Name: "runtime"}
+	for _, tc := range []struct {
+		address, settings string
+		wantCall          bool
+	}{
+		{"192.0.2.10", `{"stopToken":"fixture-token"}`, true},
+		{"", `{"stopToken":"fixture-token"}`, false},
+		{"192.0.2.10", `{}`, false},
+		{"192.0.2.10", `{`, false},
+	} {
+		cfg := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: key.Name, Namespace: key.Namespace}, Data: map[string]string{"runtime.json": tc.settings}}
+		called := false
+		r := SessionReconciler{client: fake.NewClientBuilder().WithObjects(cfg).Build(), http: &http.Client{
+			Transport: runtimeTransport(func(req *http.Request) (*http.Response, error) {
+				called = true
+				if req.Method != http.MethodPost || req.URL.String() != "http://192.0.2.10:8090/stop" || req.Header.Get("Authorization") != "Bearer fixture-token" {
+					t.Fatal("incorrect runtime stop request")
+				}
+				rec := httptest.NewRecorder()
+				rec.WriteHeader(http.StatusAccepted)
+				return rec.Result(), nil
+			}),
+		}}
+		r.requestStop(context.Background(), key, tc.address)
+		if called != tc.wantCall {
+			t.Fatalf("issued stop=%t, want %t", called, tc.wantCall)
+		}
+	}
+}
 
 func TestAliasesShareClaim(t *testing.T) {
 	kube := fake.NewClientBuilder().Build()

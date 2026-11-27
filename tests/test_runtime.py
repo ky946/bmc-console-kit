@@ -1,15 +1,97 @@
 import asyncio
+import json
 import struct
 from datetime import UTC, datetime, timedelta
+from itertools import product
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from aiohttp import web
+from jsonschema import Draft202012Validator
 
-from consolekit.core.backend import UncertainOpen
-from consolekit.runtime.diagnostics import RuntimeFailure
-from consolekit.runtime.main import MAX_PENDING_INPUT, Session, ViewerReader
-from consolekit.runtime.rfb import VERSION, HeldInput
+from bmc_console_kit.core.backend import UncertainOpen
+from bmc_console_kit.runtime import main as runtime_module
+from bmc_console_kit.runtime.diagnostics import RuntimeFailure
+from bmc_console_kit.runtime.main import MAX_PENDING_INPUT, Session, ViewerReader
+from bmc_console_kit.runtime.rfb import VERSION, HeldInput
+
+
+async def test_management_readiness_and_authenticated_stop(session, monkeypatch):
+    # Exercise the shipped management routes on an ephemeral loopback port.
+    site = web.TCPSite
+    monkeypatch.setattr(web, "TCPSite", lambda runner, host, port: site(runner, "127.0.0.1", 0))
+    session.stop_token = "test-token"
+    shutdown = asyncio.Event()
+    runner = await session.start_management(shutdown)
+    try:
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{runner.addresses[0][1]}", trust_env=False
+        ) as client:
+            ready = await client.get("/readyz")
+            assert ready.status_code == 200 and ready.json()["stage"] == "ListenerReady"
+            session.safe_to_attach = False
+            session.report("UpstreamCloseUnconfirmed")
+            unavailable = await client.get("/readyz")
+            assert (
+                unavailable.status_code == 503
+                and unavailable.json()["reason"] == session.diagnostic
+            )
+            assert (await client.post("/stop")).status_code == 403 and not shutdown.is_set()
+            accepted = await client.post("/stop", headers={"Authorization": "Bearer test-token"})
+            assert accepted.status_code == 202 and shutdown.is_set()
+    finally:
+        await runner.cleanup()
+
+
+async def test_runtime_deadline_includes_listener_startup(session, monkeypatch):
+    clock = [datetime.now(UTC)]
+    session.deadline = clock[0] + timedelta(seconds=30)
+    monkeypatch.setattr(runtime_module, "datetime", Mock(now=lambda tz: clock[0]))
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", Mock())
+    listen = session.listen
+    servers = []
+
+    async def bind(host, port):
+        server = await listen("127.0.0.1", 0)
+        servers.append(server)
+        clock[0] += timedelta(seconds=31)
+        return server
+
+    monkeypatch.setattr(session, "listen", bind)
+    async with asyncio.timeout(1):
+        assert await session.serve(0)
+    assert len(servers) == 1 and not servers[0].is_serving()
+
+
+def test_runtime_and_published_schema_agree_on_transport_and_history():
+    schema = Path(__file__).resolve().parents[1] / "contracts/runtime-config.schema.json"
+    validator = Draft202012Validator(json.loads(schema.read_text()))
+    validator.check_schema(validator.schema)
+    transports = (None, "rfb-3.8-none", "serial-raw", "serial-gateway-v1", "typo")
+    for kind, transport, history in product(
+        (None, "Graphical", "Serial"), transports, (None, False, -1, 0, 1, 3600, 3601)
+    ):
+        settings = {
+            "backend": "serial-tcp" if kind == "Serial" else "rfb-fixture",
+            "endpoint": {"address": "127.0.0.1", "port": 5900, "path": "/", "server_name": None},
+            "accessMode": "ReadOnly",
+            "expiresAt": (datetime.now(UTC) + timedelta(seconds=30)).isoformat(),
+            "stopToken": "0" * 64,
+        }
+        for key, value in (
+            ("consoleType", kind),
+            ("transport", transport),
+            ("historySeconds", history),
+        ):
+            if value is not None:
+                settings[key] = value
+        if validator.is_valid(settings):
+            Session(settings, {})
+        else:
+            with pytest.raises(RuntimeFailure, match="RuntimeConfigurationInvalid"):
+                Session(settings, {})
 
 
 @pytest.fixture
@@ -176,7 +258,7 @@ async def test_peer_eof_discards_buffered_input_and_reconnects(interval):
 
 
 async def test_failed_release_remains_held_for_cleanup():
-    from consolekit.runtime.rfb import send_input
+    from bmc_console_kit.runtime.rfb import send_input
 
     key_down = struct.pack("!BBHI", 4, 1, 0, ord("K"))
     key_up = struct.pack("!BBHI", 4, 0, 0, ord("K"))

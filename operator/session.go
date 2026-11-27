@@ -113,11 +113,12 @@ func (r *SessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	for _, condition := range pod.Status.Conditions {
 		if condition.Type == core.PodReady && condition.Status == core.ConditionTrue {
+			port, _, transport, reason := listener(binding)
 			endpoint := map[string]any{
-				"host": name + "." + req.Namespace + ".svc", "port": int64(5900),
-				"transport": "rfb-3.8-none", "podUID": string(pod.UID),
+				"host": name + "." + req.Namespace + ".svc", "port": int64(port),
+				"transport": transport, "podUID": string(pod.UID),
 			}
-			return recheck, r.status(ctx, obj, expires, "Ready", "RFBListenerReady", endpoint)
+			return recheck, r.status(ctx, obj, expires, "Ready", reason, endpoint)
 		}
 	}
 	return recheck, r.status(ctx, obj, expires, "Starting", "WaitingForRuntime", nil)
@@ -158,6 +159,17 @@ func childMeta(obj *unstructured.Unstructured, name string, labels map[string]st
 	}
 }
 
+func listener(b Binding) (int, string, string, string) {
+	if consoleType(b.ConsoleType) == "Serial" {
+		transport := "serial-gateway-v1"
+		if b.Source.Kind == "ironic" {
+			transport = "serial-raw"
+		}
+		return 5901, "serial", transport, "SerialListenerReady"
+	}
+	return 5900, "rfb", "rfb-3.8-none", "RFBListenerReady"
+}
+
 func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstructured, binding Binding, backend Backend, secret *core.Secret, claim *core.ConfigMap, expires time.Time) error {
 	spec, err := sessionSpec(obj)
 	if err != nil {
@@ -169,11 +181,20 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 	if _, err := rand.Read(token[:]); err != nil {
 		return err
 	}
-	settings, err := json.Marshal(map[string]any{
+	port, portName, transport, _ := listener(binding)
+	config := map[string]any{
 		"backend": binding.Backend, "endpoint": binding.Endpoint, "accessMode": spec.Access,
 		"expiresAt": expires.UTC().Format(time.RFC3339), "keyIntervalMs": binding.KeyPacing,
 		"stopToken": hex.EncodeToString(token[:]),
-	})
+	}
+	var args []string
+	if consoleType(spec.ConsoleType) == "Serial" {
+		config["consoleType"] = "Serial"
+		config["transport"] = transport
+		config["historySeconds"] = binding.HistorySeconds
+		args = []string{"--port", strconv.Itoa(port)}
+	}
+	settings, err := json.Marshal(config)
 	if err != nil {
 		return err
 	}
@@ -184,7 +205,7 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 			PolicyTypes: []network.PolicyType{network.PolicyTypeIngress, network.PolicyTypeEgress},
 			Ingress: []network.NetworkPolicyIngressRule{
 				{From: r.site.Entries[binding.Entry].Peers, Ports: []network.NetworkPolicyPort{
-					{Port: portSelector(5900)},
+					{Port: portSelector(port)},
 				}},
 				{From: []network.NetworkPolicyPeer{{PodSelector: ptr(selector(map[string]string{
 					"app.kubernetes.io/name": "consolekit-operator",
@@ -196,6 +217,12 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 			}},
 		},
 	}
+	if binding.EndpointPeer != nil {
+		policy.Spec.Egress[0].To = []network.NetworkPolicyPeer{*binding.EndpointPeer}
+	}
+	if binding.Backend == "serial-ipmi" {
+		policy.Spec.Egress[0].Ports[0].Protocol = ptr(core.ProtocolUDP)
+	}
 	cfg := core.ConfigMap{
 		ObjectMeta: childMeta(obj, name, labels),
 		Immutable:  ptr(true), Data: map[string]string{"runtime.json": string(settings)},
@@ -203,7 +230,7 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 	service := core.Service{
 		ObjectMeta: childMeta(obj, name, labels),
 		Spec: core.ServiceSpec{ClusterIP: core.ClusterIPNone, Selector: labels,
-			Ports: []core.ServicePort{{Name: "rfb", Port: 5900}}},
+			Ports: []core.ServicePort{{Name: portName, Port: int32(port)}}},
 	}
 	for _, child := range []client.Object{&policy, &cfg, &service} {
 		if err := createOnce(ctx, r.client, child, obj); err != nil {
@@ -221,18 +248,18 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 			},
 			Containers: []core.Container{{
 				Name: "runtime", Image: backend.Image, ImagePullPolicy: core.PullIfNotPresent,
-				Command: []string{"consolekit-runtime"},
+				Command: []string{"consolekit-runtime"}, Args: args,
 				Resources: core.ResourceRequirements{
 					Requests: core.ResourceList{core.ResourceCPU: quantity.MustParse("50m"), core.ResourceMemory: quantity.MustParse("48Mi")},
 					Limits:   core.ResourceList{core.ResourceCPU: quantity.MustParse("1"), core.ResourceMemory: quantity.MustParse("256Mi")},
 				},
-				Ports: []core.ContainerPort{{Name: "rfb", ContainerPort: 5900}},
+				Ports: []core.ContainerPort{{Name: portName, ContainerPort: int32(port)}},
 				SecurityContext: &core.SecurityContext{
 					AllowPrivilegeEscalation: ptr(false), ReadOnlyRootFilesystem: ptr(true),
 					Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}},
 				},
 				ReadinessProbe: &core.Probe{ProbeHandler: core.ProbeHandler{
-					TCPSocket: &core.TCPSocketAction{Port: intstr.FromInt(5900)}}, PeriodSeconds: 3},
+					HTTPGet: &core.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt(8090)}}, PeriodSeconds: 3},
 				VolumeMounts: []core.VolumeMount{
 					{Name: "settings", MountPath: "/etc/consolekit", ReadOnly: true},
 					{Name: "credentials", MountPath: "/var/run/consolekit/credentials", ReadOnly: true},
@@ -247,6 +274,9 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 				}}},
 			},
 		},
+	}
+	if consoleType(spec.ConsoleType) == "Graphical" {
+		pod.Spec.Containers[0].ReadinessProbe.ProbeHandler = core.ProbeHandler{TCPSocket: &core.TCPSocketAction{Port: intstr.FromInt(5900)}}
 	}
 	// A lost Pod-create response must not permit another runtime attempt for this holder.
 	claim.Data["attempt"] = pod.Name
@@ -396,10 +426,14 @@ func (r *SessionReconciler) status(ctx context.Context, obj *unstructured.Unstru
 	if err != nil {
 		return err
 	}
+	contract := "v1"
+	if spec.ConsoleType == "Serial" {
+		contract = "serial-v1"
+	}
 	fresh := map[string]any{
 		"phase": phase, "reason": reason, "expiresAt": expires.UTC().Format(time.RFC3339),
 		"observedGeneration": obj.GetGeneration(), "sessionUID": string(obj.GetUID()),
-		"backend": spec.Backend.Name, "profile": spec.Profile, "runtimeContract": "v1",
+		"backend": spec.Backend.Name, "profile": spec.Profile, "runtimeContract": contract,
 	}
 	if endpoint != nil {
 		fresh["endpoint"] = endpoint

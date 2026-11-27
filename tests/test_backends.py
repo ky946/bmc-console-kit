@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from consolekit.backends import websocket
-from consolekit.core import backend
-from consolekit.core.backend import Endpoint, UncertainOpen
+from bmc_console_kit.backends import websocket
+from bmc_console_kit.core import backend
+from bmc_console_kit.core.backend import Endpoint, UncertainOpen
 
 CREDENTIALS = {"username": "fixture-user", "password": "fixture-password"}
 
@@ -14,7 +14,7 @@ CREDENTIALS = {"username": "fixture-user", "password": "fixture-password"}
 async def test_ami_uses_tls_verification_and_approved_server_name(monkeypatch):
     socket = Mock()
     connect = AsyncMock(return_value=socket)
-    monkeypatch.setattr(websocket, "connect", connect)
+    monkeypatch.setattr(websocket, "DirectConnect", connect)
     transport = websocket.AMI(Endpoint("192.0.2.10", 443, "/kvm", "bmc.example.test"), CREDENTIALS)
 
     connection = await transport.open()
@@ -39,7 +39,7 @@ async def test_ami_uses_tls_verification_and_approved_server_name(monkeypatch):
     ],
 )
 async def test_ami_distinguishes_rejected_and_unconfirmed_open(monkeypatch, error, expected):
-    monkeypatch.setattr(websocket, "connect", AsyncMock(side_effect=error))
+    monkeypatch.setattr(websocket, "DirectConnect", AsyncMock(side_effect=error))
     transport = websocket.AMI(Endpoint("192.0.2.10", 443, "/kvm", None), CREDENTIALS)
 
     with pytest.raises(expected):
@@ -71,7 +71,7 @@ async def test_openbmc_cleanup_requires_websocket_close_and_redfish_logout(
     monkeypatch.setattr(websocket.httpx, "AsyncClient", Mock(return_value=http_client))
     socket = Mock(close=AsyncMock(), close_code=close_code)
     connect = AsyncMock(return_value=socket)
-    monkeypatch.setattr(websocket, "connect", connect)
+    monkeypatch.setattr(websocket, "DirectConnect", connect)
     transport = websocket.OpenBMC(Endpoint("192.0.2.10", 443, "/kvm", None), CREDENTIALS)
 
     connection = await transport.open()

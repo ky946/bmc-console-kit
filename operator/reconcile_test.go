@@ -346,3 +346,62 @@ func TestLateCredentialsDoNotStartAnExpiredSession(t *testing.T) {
 		t.Fatalf("expired credentials should be gone: %v", err)
 	}
 }
+
+func TestSessionTransportContract(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, kind, backend, transport string
+		port                                   int32
+	}{
+		{"legacy-graphical", "inventory", "", "openbmc", "rfb-3.8-none", 5900},
+		{"inventory-serial", "inventory", "Serial", "serial-ipmi", "serial-gateway-v1", 5901},
+		{"ironic-serial", "ironic", "Serial", "openbmc-ssh", "serial-raw", 5901},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			obj, site := sessionFixture(t, tc.source, time.Now())
+			b := &site.Bindings[0]
+			b.ConsoleType, b.Backend = tc.kind, tc.backend
+			if tc.kind == "Serial" {
+				if err := unstructured.SetNestedField(obj.Object, tc.kind, "spec", "consoleType"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := unstructured.SetNestedField(obj.Object, tc.backend, "spec", "backendRef", "name"); err != nil {
+				t.Fatal(err)
+			}
+			contract := "v1"
+			if tc.kind == "Serial" {
+				contract = "serial-v1"
+			}
+			site.Backends[tc.backend] = Backend{Contract: contract, Image: "runtime:test"}
+			kube := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj, sessionSecret(obj)).Build()
+			r := SessionReconciler{client: kube, namespace: testNamespace, site: site}
+			reconcileSession(t, &r, obj)
+			reconcileState(t, &r, obj, "Starting", "RuntimeCreated")
+			key := client.ObjectKey{Namespace: testNamespace, Name: runtimeName(obj.GetUID())}
+			var pod core.Pod
+			var cfg core.ConfigMap
+			if err := kube.Get(ctx, key, &pod); err != nil {
+				t.Fatal(err)
+			}
+			if err := kube.Get(ctx, key, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			c := pod.Spec.Containers[0]
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(cfg.Data["runtime.json"]), &settings); err != nil {
+				t.Fatal(err)
+			}
+			if c.Ports[0].ContainerPort != tc.port {
+				t.Fatalf("data port %d", c.Ports[0].ContainerPort)
+			}
+			if tc.kind == "Serial" {
+				if c.ReadinessProbe.HTTPGet == nil || settings["transport"] != tc.transport || settings["consoleType"] != "Serial" {
+					t.Fatal("serial contract mismatch")
+				}
+			} else if c.ReadinessProbe.TCPSocket == nil || len(c.Args) != 0 || settings["transport"] != nil || settings["consoleType"] != nil || settings["historySeconds"] != nil {
+				t.Fatal("legacy graphical runtime configuration changed")
+			}
+		})
+	}
+}

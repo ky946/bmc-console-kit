@@ -6,7 +6,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from consolekit.runtime.main import main
+from bmc_console_kit.runtime.main import main
 
 settings = {
     "backend": "rfb-fixture",

@@ -61,7 +61,11 @@ func (a *SessionAdmission) validate(ctx context.Context, req *admission.Admissio
 
 func (a *SessionAdmission) producer(req *admission.AdmissionRequest, entry string) bool {
 	policy, found := a.Site.Entries[entry]
-	return found && req.UserInfo.Username == "system:serviceaccount:"+a.Namespace+":"+policy.ServiceAccount
+	namespace := policy.ServiceAccountNamespace
+	if namespace == "" {
+		namespace = a.Namespace
+	}
+	return found && req.UserInfo.Username == "system:serviceaccount:"+namespace+":"+policy.ServiceAccount
 }
 
 func (a *SessionAdmission) session(req *admission.AdmissionRequest) error {
@@ -143,7 +147,7 @@ func (a *SessionAdmission) secret(ctx context.Context, req *admission.AdmissionR
 		return fmt.Errorf("credentials owner is closing")
 	}
 	for name := range secret.Data {
-		if name != "username" && name != "password" && name != "ca.crt" {
+		if name != "username" && name != "password" && name != "ca.crt" && !(spec.ConsoleType == "Serial" && (name == "ssh-key" || name == "known_hosts")) {
 			return fmt.Errorf("credentials contain an unsupported key")
 		}
 	}

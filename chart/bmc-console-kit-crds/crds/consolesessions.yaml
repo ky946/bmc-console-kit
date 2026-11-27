@@ -37,9 +37,12 @@ spec:
               x-kubernetes-validations:
                 - rule: "self.targetRef == oldSelf.targetRef && self.sourceRef == oldSelf.sourceRef && self.entryPointRef == oldSelf.entryPointRef && self.backendRef == oldSelf.backendRef && self.profileRef == oldSelf.profileRef && self.credentialsSecretRef == oldSelf.credentialsSecretRef && self.accessMode == oldSelf.accessMode && self.maxDurationSeconds == oldSelf.maxDurationSeconds"
                   message: Session identity, policy and credentials are immutable.
+                - rule: "(has(self.consoleType) ? self.consoleType : 'Graphical') == (has(oldSelf.consoleType) ? oldSelf.consoleType : 'Graphical')"
+                  message: Console type is immutable.
                 - rule: "oldSelf.desiredState == 'Open' || self.desiredState == 'Closed'"
                   message: A closed session cannot reopen.
               properties:
+                consoleType: {type: string, enum: [Graphical, Serial], default: Graphical}
                 targetRef:
                   type: object
                   required: [authorityRef, id]
@@ -74,12 +77,12 @@ spec:
                 expiresAt: {type: string, format: date-time}
                 backend: {type: string, maxLength: 128}
                 profile: {type: string, maxLength: 128}
-                runtimeContract: {type: string, enum: [v1]}
+                runtimeContract: {type: string, enum: [v1, serial-v1]}
                 endpoint:
                   type: object
                   required: [host, port, transport, podUID]
                   properties:
                     host: {type: string, maxLength: 253}
                     port: {type: integer, minimum: 1, maximum: 65535}
-                    transport: {type: string, enum: [rfb-3.8-none]}
+                    transport: {type: string, enum: [rfb-3.8-none, serial-gateway-v1, serial-raw]}
                     podUID: {type: string, maxLength: 64}

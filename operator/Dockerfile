@@ -1,4 +1,4 @@
-FROM golang:1.23-bookworm AS build
+FROM golang:1.26.11-bookworm AS build
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download

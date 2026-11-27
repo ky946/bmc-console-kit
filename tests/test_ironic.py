@@ -8,7 +8,7 @@ from unittest.mock import Mock, call
 import pytest
 from kubernetes.client.exceptions import ApiException
 
-from consolekit.core.kube import Sessions, session_document
+from bmc_console_kit.core.kube import Sessions, session_document
 
 
 class ConsoleError(Exception):
@@ -29,7 +29,7 @@ def provider(monkeypatch, tmp_path):
         vars(module).update(exports)
         monkeypatch.setitem(sys.modules, name, module)
 
-    path = Path(__file__).resolve().parents[1] / "consolekit" / "integrations" / "ironic.py"
+    path = Path(__file__).resolve().parents[1] / "bmc_console_kit" / "integrations" / "ironic.py"
     spec = importlib.util.spec_from_file_location("consolekit_ironic_unit", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

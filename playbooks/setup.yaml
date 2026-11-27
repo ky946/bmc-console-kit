@@ -1,0 +1,21 @@
+---
+- hosts: all
+  roles:
+    - ensure-pip
+    - ensure-uv
+    - ensure-go
+  tasks:
+    - name: Install make
+      become: true
+      ansible.builtin.apt:
+        name: make
+        state: present
+
+    - name: Record the test tool paths
+      ansible.builtin.set_fact:
+        cacheable: true
+        consolekit_test_environment:
+          PATH: "{{ ensure_uv_executable | dirname }}:{{ go_install_dir | default('/usr/local') }}/go/bin:{{ ansible_env.PATH }}"
+          UV_PYTHON: /usr/bin/python3
+          UV_PYTHON_DOWNLOADS: never
+          GOTOOLCHAIN: local

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	api "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,6 +57,7 @@ func TestCRDSchemas(t *testing.T) {
 			value any
 		}{
 			{"accessMode", "Unsupported"},
+			{"consoleType", "Unsupported"},
 			{"maxDurationSeconds", int64(9)},
 		} {
 			bad, _ := sessionFixture(t, "inventory", time.Time{})
@@ -90,7 +92,16 @@ func TestCRDSchemas(t *testing.T) {
 			t.Fatalf("stored status = %s / %s", phase, uid)
 		}
 
+		kind, _, _ := unstructured.NestedString(current.Object, "spec", "consoleType")
+		if kind != "Graphical" {
+			t.Fatalf("legacy session type = %q", kind)
+		}
 		changed := current.DeepCopy()
+		_ = unstructured.SetNestedField(changed.Object, "Serial", "spec", "consoleType")
+		if err := kube.Update(ctx, changed); !api.IsInvalid(err) {
+			t.Fatalf("changed console type: %v", err)
+		}
+		changed = current.DeepCopy()
 		if err := unstructured.SetNestedField(changed.Object, "other-node", "spec", "targetRef", "id"); err != nil {
 			t.Fatal(err)
 		}
@@ -149,5 +160,41 @@ func TestCRDSchemas(t *testing.T) {
 				t.Fatalf("changed proxy %s: expected HTTP 422, got %v", field, err)
 			}
 		}
+		t.Run("ManagedRollout", func(t *testing.T) {
+			r := ProxyReconciler{client: kube, namespace: testNamespace}
+			reconcileProxy(t, &r, managed, "False", "WaitingForProxy")
+			var deployment apps.Deployment
+			if err := kube.Get(ctx, client.ObjectKey{Namespace: testNamespace, Name: "upstream-proxy"}, &deployment); err != nil {
+				t.Fatal(err)
+			}
+			// envtest supplies the API server. Supply the Deployment controller's status.
+			deployment.Status = apps.DeploymentStatus{ObservedGeneration: deployment.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1}
+			if err := kube.Status().Update(ctx, &deployment); err != nil {
+				t.Fatal(err)
+			}
+			reconcileProxy(t, &r, managed, "True", "ProxyListenerReady")
+			if err := kube.Get(ctx, client.ObjectKeyFromObject(managed), managed); err != nil {
+				t.Fatal(err)
+			}
+			managed.Object["spec"].(map[string]any)["configSecretName"] = "replacement-config"
+			if err := kube.Update(ctx, managed); err != nil {
+				t.Fatal(err)
+			}
+			reconcileProxy(t, &r, managed, "False", "WaitingForProxy")
+			if err := kube.Get(ctx, client.ObjectKeyFromObject(&deployment), &deployment); err != nil {
+				t.Fatal(err)
+			}
+			deployment.Status.ObservedGeneration = deployment.Generation
+			deployment.Status.Replicas = 2
+			if err := kube.Status().Update(ctx, &deployment); err != nil {
+				t.Fatal(err)
+			}
+			reconcileProxy(t, &r, managed, "False", "WaitingForProxy")
+			deployment.Status.Replicas = 1
+			if err := kube.Status().Update(ctx, &deployment); err != nil {
+				t.Fatal(err)
+			}
+			reconcileProxy(t, &r, managed, "True", "ProxyListenerReady")
+		})
 	})
 }

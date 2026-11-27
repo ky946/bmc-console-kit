@@ -15,9 +15,9 @@ import yaml
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
-from consolekit.core.kube import read_credentials
-from consolekit.runtime.main import Session
-from consolekit.runtime.rfb import VERSION
+from bmc_console_kit.core.kube import read_credentials
+from bmc_console_kit.runtime.main import Session
+from bmc_console_kit.runtime.rfb import VERSION
 
 
 @asynccontextmanager

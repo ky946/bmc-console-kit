@@ -1,0 +1,18 @@
+---
+- hosts: all
+  environment: "{{ consolekit_test_environment }}"
+  tasks:
+    - name: Run Python and Go unit tests
+      ansible.builtin.command: make test-unit
+      args:
+        chdir: "{{ zuul.project.src_dir }}"
+
+    - name: Build the wheel and run the CLI from it
+      ansible.builtin.shell: |
+        set -eu
+        work=$(mktemp -d)
+        trap 'rm -r -- "$work"' EXIT
+        uv build --wheel --out-dir "$work"
+        uv tool run --isolated --from "$work"/bmc_console_kit-*.whl consolekit-ctl --help
+      args:
+        chdir: "{{ zuul.project.src_dir }}"

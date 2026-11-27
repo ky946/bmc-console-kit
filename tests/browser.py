@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 from playwright.async_api import async_playwright
 
-from consolekit.gateway.auth import IDENTITY_AUDIENCE, issue
+from bmc_console_kit.gateway.auth import IDENTITY_AUDIENCE, issue
 
 FRAME = """() => {
   const canvas = document.querySelector('canvas');

@@ -1,0 +1,5 @@
+[gerrit]
+host=review.opendev.org
+port=29418
+project=bmc-console-kit/bmc-console-kit.git
+defaultbranch=main

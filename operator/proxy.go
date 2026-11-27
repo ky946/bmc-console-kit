@@ -47,14 +47,16 @@ func (r *ProxyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 	for _, exposed := range svc.Spec.Ports {
-		if int64(exposed.Port) == port {
+		if int64(exposed.Port) == port && (exposed.Protocol == "" || exposed.Protocol == core.ProtocolTCP) {
 			if mode == "Managed" {
 				var deployment apps.Deployment
 				if err := r.client.Get(ctx, client.ObjectKeyFromObject(&svc), &deployment); err != nil {
 					return ctrl.Result{}, err
 				}
-				if deployment.Status.ObservedGeneration >= deployment.Generation &&
-					deployment.Status.AvailableReplicas > 0 {
+				// AvailableReplicas alone can refer to the old proxy during a rollout.
+				status := deployment.Status
+				if status.ObservedGeneration >= deployment.Generation &&
+					status.UpdatedReplicas == 1 && status.Replicas == 1 && status.AvailableReplicas == 1 {
 					return recheck, r.status(ctx, obj, "True", "ProxyListenerReady")
 				}
 				return recheck, r.status(ctx, obj, "False", "WaitingForProxy")

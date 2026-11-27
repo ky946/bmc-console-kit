@@ -22,7 +22,7 @@ def main():
             )
         subprocess.run(["uv", "venv", "--python", "3.12", "runtime"], cwd=work, env=env, check=True)
         python = str(work / "runtime/bin/python")
-        core = next(wheels.glob("consolekit-*.whl"))
+        core = next(wheels.glob("bmc_console_kit-*.whl"))
         backend = next(wheels.glob("example_transport-*.whl"))
         subprocess.run(
             [
@@ -49,6 +49,8 @@ def main():
         for relative in (
             "__init__.py",
             "load.py",
+            "serial_recovery.py",
+            "fixtures/serial-boot.S",
             "fixtures/rfb_server.py",
             "firmware/__init__.py",
             "firmware/run.py",
@@ -62,6 +64,14 @@ def main():
             env=env,
             check=True,
             timeout=50,
+        )
+
+        subprocess.run(
+            [python, "-m", "tests.serial_recovery", "--backend", "example-serial"],
+            cwd=work,
+            env=env,
+            check=True,
+            timeout=40,
         )
 
 

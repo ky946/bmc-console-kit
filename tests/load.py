@@ -7,15 +7,17 @@ import struct
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiohttp import ClientSession, WSMsgType, WSServerHandshakeError, web
 
-from consolekit.core.kube import runtime_name, stable_name
-from consolekit.gateway import app
-from consolekit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, owner_id
-from consolekit.runtime.main import Session
+from bmc_console_kit.core.kube import runtime_name, stable_name
+from bmc_console_kit.gateway import app
+from bmc_console_kit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, owner_id
+from bmc_console_kit.runtime.main import Session
 from tests.firmware.run import type_input, viewer
 from tests.fixtures.rfb_server import HEIGHT, WIDTH, Fixture
 
@@ -100,6 +102,28 @@ async def pacing(backend, interval):
             assert elapsed >= 4 * interval / 1000 - 0.01
         await session.idle.wait()
         return round(elapsed * 1000)
+
+
+def inventory_load():
+    config = {
+        "origin": "https://console.example.test",
+        "namespace": "load",
+        "entryPointRef": "inventory",
+    }
+    gateway = app.Gateway(config, b"i" * 32, b"t" * 32, {})
+    targets = {f"node-{i}": {"subjects": ["viewer"], "grantRevision": str(i)} for i in range(1024)}
+    with TemporaryDirectory() as directory:
+        path = gateway.settings_path = Path(directory) / "gateway.json"
+        path.write_text(json.dumps({"targets": targets}))
+        start = time.process_time_ns()
+        for i in range(512):
+            assert gateway.inventory()[f"node-{i}"]["grantRevision"] == str(i)
+        elapsed = time.process_time_ns() - start
+        replacement = path.with_suffix(".next")
+        replacement.write_text('{"targets":{}}')
+        replacement.replace(path)
+        assert gateway.inventory() == {}
+        return round(elapsed / 1e6, 3)
 
 
 async def exercise_gateway():
@@ -251,6 +275,7 @@ async def run(backend, runtime_only):
         if not runtime_only:
             await exercise_gateway()
             result.update(
+                inventory_512_checks_cpu_ms=inventory_load(),
                 gateway_active_sockets=STREAMS,
                 gateway_capacity_rejections=4,
                 gateway_hold_seconds=GATEWAY_HOLD_SECONDS,

@@ -95,6 +95,7 @@ roleRef:
   name: consolekit-producer
 subjects:
   - kind: ServiceAccount
+    namespace: {{ default .Release.Namespace .Values.ironic.serviceAccountNamespace }}
     name: {{ required "ironic.serviceAccountName is required" .Values.ironic.serviceAccountName }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -116,5 +117,6 @@ roleRef:
   name: consolekit-ironic-reconcile
 subjects:
   - kind: ServiceAccount
+    namespace: {{ default .Release.Namespace .Values.ironic.serviceAccountNamespace }}
     name: {{ .Values.ironic.serviceAccountName }}
 {{- end }}

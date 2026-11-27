@@ -1,0 +1,42 @@
+---
+- job:
+    name: bmc-console-kit-base
+    parent: base
+    abstract: true
+    nodeset: ubuntu-noble
+    roles:
+      - zuul: zuul/zuul-jobs
+    pre-run: playbooks/setup.yaml
+    vars:
+      ensure_uv_version: "==0.10.9"
+      go_version: "1.26.11"
+
+- job:
+    name: bmc-console-kit-unit
+    parent: bmc-console-kit-base
+    description: Run Python and Go unit tests, lint, and verify the installed CLI.
+    run: playbooks/unit.yaml
+
+- job:
+    name: bmc-console-kit-charts
+    parent: bmc-console-kit-base
+    description: Validate CRDs against Kubernetes and lint and render the Helm charts.
+    run: playbooks/charts.yaml
+    vars:
+      helm_version: "3.11.0"
+      envtest_version: "1.32.0"
+      envtest_sha512: "3a9584af30d041c42893d8f7a860aa434976d4aee479cf2e9a50a9e5677dcc83d3012a2146a6feb5b2e95a7b3c6f657ae9c591745981262da8b06e4b61dcdf17"
+
+- job:
+    name: bmc-console-kit-transports
+    parent: bmc-console-kit-base
+    description: Verify backend installation, serial recovery, and console load against disposable fixtures.
+    run: playbooks/transports.yaml
+    timeout: 1200
+
+- job:
+    name: bmc-console-kit-openbmc
+    parent: bmc-console-kit-base
+    description: Exercise pinned Bletchley graphical and Romulus serial firmware under QEMU.
+    run: playbooks/firmware.yaml
+    timeout: 1800

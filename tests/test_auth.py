@@ -2,8 +2,8 @@ import time
 
 import pytest
 
-from consolekit.core.kube import ready, runtime_name, stable_name
-from consolekit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, verify
+from bmc_console_kit.core.kube import ready, runtime_name, stable_name
+from bmc_console_kit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, verify
 
 
 def test_attach_is_purpose_bound_and_expires():

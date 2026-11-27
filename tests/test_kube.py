@@ -5,7 +5,7 @@ import pytest
 from kubernetes.client import ApiClient, CoreV1Api, CustomObjectsApi
 from kubernetes.client.exceptions import ApiException
 
-from consolekit.core.kube import Sessions
+from bmc_console_kit.core.kube import Sessions
 
 
 @pytest.fixture

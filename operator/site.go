@@ -31,15 +31,18 @@ type Endpoint struct {
 }
 
 type Binding struct {
-	Source    Source   `json:"sourceRef"`
-	Target    Target   `json:"targetRef"`
-	Entry     string   `json:"entryPointRef"`
-	Backend   string   `json:"backend"`
-	Profile   string   `json:"profileRef"`
-	Endpoint  Endpoint `json:"endpoint"`
-	Duration  int      `json:"maxDurationSeconds"`
-	ReadOnly  bool     `json:"readOnly"`
-	KeyPacing int      `json:"keyIntervalMs"`
+	EndpointPeer   *network.NetworkPolicyPeer `json:"endpointPeer,omitempty"`
+	ConsoleType    string                     `json:"consoleType,omitempty"`
+	HistorySeconds int                        `json:"historySeconds,omitempty"`
+	Source         Source                     `json:"sourceRef"`
+	Target         Target                     `json:"targetRef"`
+	Entry          string                     `json:"entryPointRef"`
+	Backend        string                     `json:"backend"`
+	Profile        string                     `json:"profileRef"`
+	Endpoint       Endpoint                   `json:"endpoint"`
+	Duration       int                        `json:"maxDurationSeconds"`
+	ReadOnly       bool                       `json:"readOnly"`
+	KeyPacing      int                        `json:"keyIntervalMs"`
 }
 
 type Backend struct {
@@ -48,8 +51,9 @@ type Backend struct {
 }
 
 type Entry struct {
-	ServiceAccount string                      `json:"serviceAccount"`
-	Peers          []network.NetworkPolicyPeer `json:"proxyPeers"`
+	ServiceAccountNamespace string                      `json:"serviceAccountNamespace,omitempty"`
+	ServiceAccount          string                      `json:"serviceAccount"`
+	Peers                   []network.NetworkPolicyPeer `json:"proxyPeers"`
 }
 
 type Site struct {
@@ -59,6 +63,7 @@ type Site struct {
 }
 
 type SessionSpec struct {
+	ConsoleType string `json:"consoleType,omitempty"`
 	Target      Target `json:"targetRef"`
 	Source      Source `json:"sourceRef"`
 	Entry       string `json:"entryPointRef"`
@@ -73,7 +78,14 @@ type SessionSpec struct {
 }
 
 var imageDigest = regexp.MustCompile(`^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$`)
-var kvmPath = regexp.MustCompile(`^/[A-Za-z0-9_/-]+$`)
+var kvmPath = regexp.MustCompile(`^/[A-Za-z0-9_/-]*$`)
+
+func consoleType(value string) string {
+	if value == "" {
+		return "Graphical"
+	}
+	return value
+}
 
 func loadSite(path string) (Site, error) {
 	var site Site
@@ -87,11 +99,17 @@ func loadSite(path string) (Site, error) {
 	if err := decoder.Decode(&site); err != nil {
 		return site, err
 	}
-	byTarget := map[netip.Addr]Target{}
+	type route struct {
+		address  netip.Addr
+		port     int
+		instance string
+	}
+	byTarget := map[route]Target{}
 	byAddress := map[Target]netip.Addr{}
 	type alias struct {
-		Source Source
-		Entry  string
+		Source      Source
+		Entry       string
+		ConsoleType string
 	}
 	aliases := map[alias]bool{}
 	for _, binding := range site.Bindings {
@@ -100,19 +118,38 @@ func loadSite(path string) (Site, error) {
 			address.IsUnspecified() || address.IsMulticast() {
 			return Site{}, fmt.Errorf("invalid approved BMC IPv4 address")
 		}
-		if previous, exists := byTarget[address]; exists && previous != binding.Target {
+		r := route{address: address}
+		multiplex := binding.Backend == "nico-ssh" || binding.Backend == "serial-tcp" || binding.Backend == "serial-rfc2217"
+		if multiplex {
+			r.port = binding.Endpoint.Port
+		}
+		if binding.Backend == "nico-ssh" {
+			r.instance = binding.Endpoint.Path
+		}
+		if previous, exists := byTarget[r]; exists && previous != binding.Target {
 			return Site{}, fmt.Errorf("BMC address has multiple canonical targets")
 		}
-		if previous, exists := byAddress[binding.Target]; exists && previous != address {
+		if previous, exists := byAddress[binding.Target]; !multiplex && exists && previous != address {
 			return Site{}, fmt.Errorf("canonical target has multiple BMC addresses")
 		}
-		byTarget[address] = binding.Target
-		byAddress[binding.Target] = address
-		key := alias{binding.Source, binding.Entry}
+		byTarget[r] = binding.Target
+		if !multiplex {
+			byAddress[binding.Target] = address
+		}
+		kind := consoleType(binding.ConsoleType)
+		if kind != "Graphical" && kind != "Serial" || binding.HistorySeconds < 0 || binding.HistorySeconds > 3600 || binding.HistorySeconds != 0 && (kind != "Serial" || binding.Source.Kind == "ironic") {
+			return Site{}, fmt.Errorf("invalid console type or history policy")
+		}
+		key := alias{binding.Source, binding.Entry, kind}
 		if aliases[key] {
 			return Site{}, fmt.Errorf("duplicate platform alias")
 		}
 		aliases[key] = true
+		if peer := binding.EndpointPeer; peer != nil {
+			if peer.IPBlock != nil || peer.PodSelector == nil || len(peer.PodSelector.MatchLabels) == 0 || (peer.NamespaceSelector != nil && peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == "") {
+				return Site{}, fmt.Errorf("endpoint peer must identify approved pods and namespace")
+			}
+		}
 		entry, known := site.Entries[binding.Entry]
 		if !known || entry.ServiceAccount == "" || len(entry.Peers) == 0 {
 			return Site{}, fmt.Errorf("missing authorized proxy peers")
@@ -124,13 +161,17 @@ func loadSite(path string) (Site, error) {
 		}
 		if binding.Target.AuthorityRef == "" || binding.Target.ID == "" ||
 			binding.Profile == "" || binding.Endpoint.Port < 1 || binding.Endpoint.Port > 65535 ||
-			!kvmPath.MatchString(binding.Endpoint.Path) || strings.Contains(binding.Endpoint.Path, "//") ||
+			(kind == "Graphical" && binding.Endpoint.Path == "/") || !kvmPath.MatchString(binding.Endpoint.Path) || strings.Contains(binding.Endpoint.Path, "//") ||
 			binding.Duration < 10 || binding.Duration > 86400 ||
 			binding.KeyPacing < 0 || binding.KeyPacing > 1000 {
 			return Site{}, fmt.Errorf("invalid binding policy")
 		}
 		backend := site.Backends[binding.Backend]
-		if backend.Contract != "v1" || !imageDigest.MatchString(backend.Image) {
+		expectedContract := "v1"
+		if kind == "Serial" {
+			expectedContract = "serial-v1"
+		}
+		if backend.Contract != expectedContract || !imageDigest.MatchString(backend.Image) {
 			return Site{}, fmt.Errorf("unapproved runtime image or contract")
 		}
 	}
@@ -139,7 +180,7 @@ func loadSite(path string) (Site, error) {
 
 func (s Site) lookup(spec SessionSpec) (Binding, Backend, bool) {
 	for _, b := range s.Bindings {
-		if b.Source == spec.Source && b.Target == spec.Target && b.Entry == spec.Entry &&
+		if consoleType(b.ConsoleType) == consoleType(spec.ConsoleType) && b.Source == spec.Source && b.Target == spec.Target && b.Entry == spec.Entry &&
 			b.Backend == spec.Backend.Name && b.Profile == spec.Profile &&
 			spec.Duration >= 10 && spec.Duration <= b.Duration &&
 			(spec.Access == "ReadOnly" || (spec.Access == "ReadWrite" && !b.ReadOnly)) {

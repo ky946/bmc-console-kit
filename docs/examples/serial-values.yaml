@@ -1,0 +1,38 @@
+operator:
+  image: registry.example.org/consolekit/operator@sha256:REPLACE_DIGEST
+  admission:
+    tlsSecretName: consolekit-admission-tls
+    caBundle: REPLACE_BASE64_CA
+site:
+  entryPoints:
+    inventory:
+      serviceAccount: consolekit-api
+      proxyPeers:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: consolekit-viewer
+  backends:
+    openbmc-ssh:
+      contract: serial-v1
+      image: registry.example.org/consolekit/runtime@sha256:REPLACE_DIGEST
+  bindings:
+    - consoleType: Serial
+      sourceRef: {kind: inventory, deploymentID: site-inventory, resourceID: node-001}
+      targetRef: {authorityRef: site-inventory, id: node-001}
+      entryPointRef: inventory
+      backend: openbmc-ssh
+      profileRef: host-uart
+      endpoint: {address: 192.0.2.20, port: 2200, path: /, server_name: bmc.example.org}
+      maxDurationSeconds: 300
+      readOnly: false
+      historySeconds: 0
+general:
+  enabled: true
+  image: registry.example.org/consolekit/gateway@sha256:REPLACE_DIGEST
+  keysSecretName: consolekit-signing-keys
+  settingsSecretName: consolekit-serial-settings
+  credentialsSecretName: consolekit-serial-credentials
+  mtls:
+    enabled: true
+    secretName: consolekit-gateway-tls
+    peerNames: [edge.example.org]

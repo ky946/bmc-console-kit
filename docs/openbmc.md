@@ -1,8 +1,8 @@
-# ConsoleKit with OpenBMC
+# BMC Console Kit with OpenBMC
 
 A KVM-enabled OpenBMC build serves the host screen and accepts keyboard and
 mouse input through `bmcweb`. An administrator working on one machine can open
-the console directly in the OpenBMC web UI. ConsoleKit adds a way for a site
+the console directly in the OpenBMC web UI. BMC Console Kit adds a way for a site
 portal or operations team to delegate access and manage the console session.
 [OpenBMC bmcweb features](https://github.com/openbmc/bmcweb/blob/master/README.md#features)
 
@@ -14,7 +14,7 @@ portal or operations team to delegate access and manage the console session.
 - **Delegate access without sharing BMC credentials.** A portal can use
   site identity and inventory policy to grant access to an approved machine.
   The browser receives a short-lived attach ticket and opens stock noVNC.
-  ConsoleKit's runtime keeps the BMC credentials server-side and enforces
+  BMC Console Kit's runtime keeps the BMC credentials server-side and enforces
   the session's input mode.
 - **Manage the session through an API.** A portal can open a console, show
   its status, and request closure. The runtime enforces a separate session

@@ -97,7 +97,7 @@ It can exercise Redfish login, and its authenticated KVM upgrade returns 404.
 
 ## Other firmware
 
-The direct test connects the ConsoleKit runtime to the firmware's own HTTPS
+The direct test connects the BMC Console Kit runtime to the firmware's own HTTPS
 and KVM endpoints from a Linux development machine. The automated check uses
 an RFB test client and requires no Kubernetes, Ironic or browser. Start with
 a supplied BMC image or a test BMC already running the exact firmware.
@@ -105,7 +105,7 @@ To boot your own image and wire up a virtual screen on one workstation,
 follow the [hardware-free firmware guide](firmware-emulation.md).
 
 ```text
-RFB test client -> ConsoleKit runtime -> firmware HTTPS/WSS KVM -> host screen
+RFB test client -> BMC Console Kit runtime -> firmware HTTPS/WSS KVM -> host screen
   test runner ------------------------------------ HTTP -------> input observer
 ```
 
@@ -126,7 +126,7 @@ sha256sum -- "$firmware"
 | --- | --- |
 | BMC boot image for a supported board | Boot a disposable working copy in the vendor-supported emulator or a QEMU machine for that board. |
 | BMC update package | Use the vendor's supported emulator update procedure with a compatible base image, or use a lab BMC already running the requested version. |
-| Host BIOS/UEFI | Boot the firmware on a compatible emulated or physical host. Use a KVM-capable BMC or supported emulator to expose that host screen to ConsoleKit. |
+| Host BIOS/UEFI | Boot the firmware on a compatible emulated or physical host. Use a KVM-capable BMC or supported emulator to expose that host screen to BMC Console Kit. |
 
 ### 2. Boot the firmware and confirm HTTPS
 
@@ -175,7 +175,7 @@ video after reconnect.
 If the emulated firmware supports forwarding its host video and input
 to an RFB surrogate, start the repository fixture in a separate terminal
 and connect the firmware's host-side forwarding to it using the
-board-specific procedure. ConsoleKit still connects to the *firmware's*
+board-specific procedure. BMC Console Kit still connects to the *firmware's*
 KVM endpoint.
 
 ```sh
@@ -191,7 +191,7 @@ or clear the text field before repeating the test.
 curl --fail --silent --show-error http://127.0.0.1:18083/text | wc -c
 ```
 
-### 4. Configure and run ConsoleKit
+### 4. Configure and run BMC Console Kit
 
 Copy the [emulator profile](examples/emulator.yaml) into a work directory
 outside the checkout. Use the exact KVM URL for `endpoint`. Set `backend`
@@ -249,13 +249,13 @@ before retrying a write test.
 If the board boots without a usable KVM endpoint, record the boot and
 Redfish result and defer console qualification to a compatible target.
 If the KVM stream works but the target lacks an input observer or the
-required framebuffer format, use a [deployed ConsoleKit viewer](deployment.md#verify-the-installation)
+required framebuffer format, use a [deployed BMC Console Kit viewer](deployment.md#verify-the-installation)
 on the lab target for manual video, keyboard, pointer, reconnect, and
 read-only checks. Record which steps were observed manually. Qualify
 physical recovery actions with the exact hardware and firmware.
 
 Keep the artifact checksum, firmware and board versions, emulator
-version or lab target type, ConsoleKit revision, backend, and stage
+version or lab target type, BMC Console Kit revision, backend, and stage
 results. Redact credentials and session tokens from logs. Stop the
 fixture and emulator when finished, and remove the disposable credentials
 and writable image state.

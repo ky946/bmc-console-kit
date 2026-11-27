@@ -1,15 +1,15 @@
 # Validate your firmware without a physical node
 
-You can run ConsoleKit against your own BMC firmware on a Linux workstation.
+You can run BMC Console Kit against your own BMC firmware on a Linux workstation.
 Boot the firmware in a compatible emulator and connect its host-facing
 console path to a controlled screen. The firmware serves its own HTTPS,
-Redfish, and KVM endpoints. ConsoleKit's local harness connects to those
+Redfish, and KVM endpoints. BMC Console Kit's local harness connects to those
 endpoints and checks what arrives at the screen and input observer.
 
 ```text
 Linux workstation                          Emulated BMC
 -----------------                          ------------
-ConsoleKit runtime ---- HTTPS / WSS -----> firmware Redfish and KVM
+BMC Console Kit runtime ---- HTTPS / WSS -----> firmware Redfish and KVM
                                                         |
 RFB screen fixture <----- raw RFB ------- guest host-console relay
    |
@@ -28,7 +28,7 @@ check the workstation with a known image, run the
 | --- | --- |
 | A full BMC boot image for a supported board | Use the matching machine and flash configuration. Confirm the guest boots and reports your firmware version. Then wire up the KVM input and video path. |
 | A vendor update package | Use the owner's emulator update procedure with its compatible base image, or obtain a full boot image from the firmware build. |
-| Only host BIOS or UEFI | Use a compatible host emulator. Testing its screen through ConsoleKit also requires an emulated BMC or a supported console bridge between the two guests. |
+| Only host BIOS or UEFI | Use a compatible host emulator. Testing its screen through BMC Console Kit also requires an emulated BMC or a supported console bridge between the two guests. |
 | Firmware that boots, with no emulated KVM path | Record the boot and reachable Redfish stages. Ask the firmware owner for a KVM-enabled build or a supported way to inject video and receive input. |
 
 Confirm the exact board, CPU architecture, flash geometry, bootloader
@@ -39,7 +39,7 @@ For a board other than the example below, use its documented launch and
 host-console wiring. Keep the same test interface: a trusted HTTPS origin
 and authenticated KVM path, a screen that emits complete 32-bit Raw RFB
 3.8 frames, and an HTTP observer that returns exactly the received input.
-Use the [direct firmware profile](firmware.md#4-configure-and-run-consolekit)
+Use the [direct firmware profile](firmware.md#4-configure-and-run-bmc-console-kit)
 once those endpoints work. The current harness checks Redfish at the HTTPS
 origin and expects anonymous KVM to receive HTTP 401 or 403.
 
@@ -136,9 +136,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -trimpath \
   cd "$work_dir" || exit
   umask 077
   openssl req -x509 -newkey rsa:2048 -nodes -days 5 \
-    -subj '/CN=ConsoleKit Emulator CA' -keyout ca.key -out ca.crt &&
+    -subj '/CN=BMC Console Kit Emulator CA' -keyout ca.key -out ca.crt &&
   openssl req -new -newkey rsa:2048 -nodes \
-    -subj '/CN=ConsoleKit Emulated BMC' -keyout bmc.key -out bmc.csr &&
+    -subj '/CN=BMC Console Kit Emulated BMC' -keyout bmc.key -out bmc.csr &&
   printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > bmc.ext &&
   openssl x509 -req -in bmc.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
     -days 4 -extfile bmc.ext -out bmc.crt &&
@@ -192,7 +192,7 @@ loopback KVM endpoint differently, use that build's supported
 configuration in the guest. Verify the upstream KVM connection reaches
 the screen before interpreting a test failure.
 
-### 4. Run the ConsoleKit test on the workstation
+### 4. Run the BMC Console Kit test on the workstation
 
 Use the disposable image's Redfish credential files. The files contain
 one value each, with no final newline. Run this from the repository root.
@@ -232,7 +232,7 @@ the screen fixture to clear its text between runs.
 | Frame works but no expected input arrives | Check that the observer starts empty, that the host-facing service receives keyboard events, and that writable mode is allowed. |
 
 Record the image SHA-256, board and firmware version, emulator version,
-ConsoleKit revision, backend, and which stages passed, failed, or were
+BMC Console Kit revision, backend, and which stages passed, failed, or were
 unavailable. Capture the first failed stage and a redacted serial or test
 log. This setup exercises the firmware's KVM service with a synthetic
 screen and keyboard receiver. Physical video capture, USB HID, and

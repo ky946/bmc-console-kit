@@ -1,4 +1,4 @@
-# ConsoleKit v1 interfaces
+# BMC Console Kit v1 interfaces
 
 ## Platform adapter
 
@@ -18,9 +18,9 @@ name and UID. Observe the session's `status.observedGeneration` and
 `status.sessionUID` when checking readiness. The adapter sets
 `desiredState: Closed` for close, and waits for observed cleanup.
 
-The [session client](../consolekit/core/kube.py) implements the create,
-observe, and close operations. The [Ironic adapter](../consolekit/integrations/ironic.py)
-and [inventory gateway](../consolekit/gateway/app.py) show how the two entry
+The [session client](../bmc_console_kit/core/kube.py) implements the create,
+observe, and close operations. The [Ironic adapter](../bmc_console_kit/integrations/ironic.py)
+and [inventory gateway](../bmc_console_kit/gateway/app.py) show how the two entry
 points map platform identities to these operations.
 
 ## BMC backend
@@ -36,7 +36,7 @@ Declare `UncertainOpen` when a request may have started the remote
 session and cleanup cannot be verified. The boolean returned by
 `close` records the transport-specific closure evidence.
 
-Build the plugin alongside the ConsoleKit runtime in a separate image
+Build the plugin alongside the BMC Console Kit runtime in a separate image
 that exposes the `consolekit-runtime` command. The operator supplies
 the [runtime settings](runtime-config.schema.json) at
 `/etc/consolekit/runtime.json` and the credential files at
@@ -60,7 +60,7 @@ against the actual emulated endpoint.
 ### Adopt a separately packaged backend
 
 1. Build the backend wheel with one unique entry point in
-   `consolekit.backends.v1`. Build and test it against the same ConsoleKit
+   `consolekit.backends.v1`. Build and test it against the same BMC Console Kit
    version used by the runtime image. Keep the transport asynchronous so
    runtime close and deadline tasks can run while the backend is waiting on I/O.
 2. Add the wheel and its pinned dependencies to a derived runtime image.
@@ -89,7 +89,7 @@ COPY --from=uv-tool /uv /usr/local/bin/uv
 COPY example_transport-0.1.0-py3-none-any.whl /tmp/
 RUN uv pip install --python /opt/venv/bin/python --no-deps /tmp/example_transport-0.1.0-py3-none-any.whl \
     && uv pip check --python /opt/venv/bin/python \
-    && /opt/venv/bin/python -c "from consolekit.core.backend import backend_factory; backend_factory('example')"
+    && /opt/venv/bin/python -c "from bmc_console_kit.core.backend import backend_factory; backend_factory('example')"
 
 FROM ${CONSOLEKIT_RUNTIME_IMAGE}
 COPY --from=plugin-build /opt/venv /opt/venv
@@ -102,3 +102,26 @@ DNS, a second service port, or an external login service need a reviewed
 deployment change. See the [profile settings](../docs/profiles/README.md)
 for keyboard pacing and the [deployment guide](../docs/deployment.md) for
 the target binding.
+
+## Host serial plugins and producers
+
+In the runtime JSON, a graphical session uses `rfb-3.8-none`. A serial session
+uses `serial-raw` for the native Ironic proxy or `serial-gateway-v1` for the
+site gateway. Omitting `transport` selects RFB for a graphical session and
+the gateway protocol for a serial session. Only the serial gateway accepts
+a positive `historySeconds` value, up to 3600. The runtime and the published
+schema reject incompatible combinations before a backend opens.
+
+Register a serial backend in the separate `consolekit.serial.v1` entry-point
+group. The operator's backend entry uses `contract: serial-v1`. Implement
+asynchronous `open`, `read`, `send` and `close` as described in the
+[serial guide](../docs/serial.md). Preserve arbitrary bytes including NUL and
+carriage return. Return an empty byte string at EOF and confirm close only
+after releasing the upstream attachment. The runtime owns writer arbitration,
+expiry and bounded observer queues. The example backend distribution exercises
+both plugin interfaces.
+
+A producer sets the immutable session field `spec.consoleType` to `Serial`.
+Existing manifests default to `Graphical`. A trusted entry point determines the
+private protocol from the binding. Inventory uses the gateway serial protocol.
+The Ironic serial interface gives the native proxy a raw TCP endpoint.

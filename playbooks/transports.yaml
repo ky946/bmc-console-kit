@@ -1,0 +1,17 @@
+---
+- hosts: all
+  environment: "{{ consolekit_test_environment }}"
+  tasks:
+    - name: Install the serial test dependencies
+      become: true
+      ansible.builtin.apt:
+        name: [binutils, ipmitool, openipmi, qemu-system-x86, socat]
+        install_recommends: false
+        state: present
+
+    - name: Run fixture, independent backend, and load tests
+      ansible.builtin.command: >-
+        make test-backend test-serial test-serial-rack test-serial-sol
+        test-load test-serial-load test-rfc2217-load
+      args:
+        chdir: "{{ zuul.project.src_dir }}"

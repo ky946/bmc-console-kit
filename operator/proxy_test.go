@@ -65,6 +65,15 @@ func TestExternalProxyObservesServiceWithoutChangingIt(t *testing.T) {
 	if err := kube.Create(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
+	svc.Spec.Ports[0].Protocol = core.ProtocolUDP
+	if err := kube.Update(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	reconcileProxy(t, &r, obj, "False", "ServicePortMissing")
+	svc.Spec.Ports[0].Protocol = core.ProtocolTCP
+	if err := kube.Update(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
 	reconcileProxy(t, &r, obj, "Unknown", "ServiceConfigured")
 	var current core.Service
 	if err := kube.Get(ctx, key, &current); err != nil {
@@ -107,7 +116,20 @@ func TestManagedProxyCreatesOwnedResourcesAndWaitsForAvailableReplica(t *testing
 		t.Fatalf("Service ports = %v", service.Spec.Ports)
 	}
 	deployment.Status.ObservedGeneration = deployment.Generation
+	deployment.Status.Replicas = 1
 	deployment.Status.AvailableReplicas = 1
+	if err := kube.Status().Update(ctx, &deployment); err != nil {
+		t.Fatal(err)
+	}
+	reconcileProxy(t, &r, obj, "False", "WaitingForProxy")
+	// During a rolling upgrade only the old pod may be available.
+	deployment.Status.UpdatedReplicas = 1
+	deployment.Status.Replicas = 2
+	if err := kube.Status().Update(ctx, &deployment); err != nil {
+		t.Fatal(err)
+	}
+	reconcileProxy(t, &r, obj, "False", "WaitingForProxy")
+	deployment.Status.Replicas = 1
 	if err := kube.Status().Update(ctx, &deployment); err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ operator retains the claim for investigation.
 ## CLI and Python client
 
 The installed wheel provides `consolekit-ctl`. The Python client is
-`consolekit.client.ConsoleClient`. Both use the inventory API and the site's
+`bmc_console_kit.client.ConsoleClient`. Both use the inventory API and the site's
 short-lived identity credential. For browser viewing, the site login still
 sets the same-origin cookie for the same actor.
 
@@ -46,7 +46,7 @@ peer link, supply `--client-cert` and `--client-key` together.
 ```python
 from pathlib import Path
 
-from consolekit.client import ConsoleClient
+from bmc_console_kit.client import ConsoleClient
 
 identity = Path("/path/to/restricted/identity").read_text().strip()
 with ConsoleClient("https://console.example.org", identity) as console:
@@ -153,7 +153,7 @@ the target. The evidence entry on the claim is removed with the claim.
 
 ## Adopt a backend
 
-`make test-backend` builds ConsoleKit and the
+`make test-backend` builds BMC Console Kit and the
 [example backend](examples/backend/) as separate wheels, installs them
 into a fresh environment, then runs video, input, pacing and reconnect tests
 against local fixtures.
@@ -186,23 +186,23 @@ passing and unavailable qualification stages.
 ## Cross-site gateway security
 
 An optional mTLS listener protects the inventory API and viewer between a
-site edge proxy and ConsoleKit. The site edge still provides the browser's
+site edge proxy and BMC Console Kit. The site edge still provides the browser's
 public HTTPS origin and login. The TLS client certificate proves the edge
 peer identity. The user's existing identity, ticket, and target rules
 authorize the console session.
 
 ```text
-browser --> site edge HTTPS proxy == mTLS ==> ConsoleKit API / viewer
+browser --> site edge HTTPS proxy == mTLS ==> BMC Console Kit API / viewer
                                                     |
                                                     +--> local session runtime --> BMC
 ```
 
 1. Route two private TLS endpoints to `consolekit-api:8080` and
-   `consolekit-viewer:8080` with TLS passthrough. The ConsoleKit server
+   `consolekit-viewer:8080` with TLS passthrough. The BMC Console Kit server
    certificate must cover the private endpoint DNS names. Keep the runtime
    RFB route within its approved workload network.
 2. Issue a client certificate for the edge with a client-auth usage and
-   an exact DNS SAN. Mount the ConsoleKit server chain as `tls.crt`, its
+   an exact DNS SAN. Mount the BMC Console Kit server chain as `tls.crt`, its
    key as `tls.key`, and the trusted edge issuing CA bundle as `ca.crt`
    in one Secret in the release namespace. Keep the edge client key on
    the edge. Create the workload Secret before deploying the chart.

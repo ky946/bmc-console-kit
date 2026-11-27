@@ -1,4 +1,4 @@
-# Deploy ConsoleKit on Kubernetes
+# Deploy BMC Console Kit on Kubernetes
 
 Use Kubernetes 1.32 or newer, a CNI that enforces NetworkPolicy, Helm 3,
 a kubectl version compatible with the cluster, and an administrative
@@ -19,7 +19,7 @@ Choose an entry point and copy its example into an ignored local file.
 Set `namespace` to the namespace for the workload release. For an
 inventory-only installation, use a dedicated namespace. The Ironic integration
 uses the conductor's namespace and its existing ServiceAccount. Keep all
-ConsoleKit entry points for a physical BMC in the same namespace so they
+BMC Console Kit entry points for a physical BMC in the same namespace so they
 share the target claim. Confirm the kube context before running any install
 commands.
 
@@ -127,17 +127,17 @@ Configure one HTTPS origin and route it to the two Services on port 8080.
 Preserve the browser Origin and WebSocket upgrade and omit URL query strings
 from ingress logs. The gateway checks authorization while relaying the stream.
 Use [cross-site mutual TLS](operator-guide.md#cross-site-gateway-security) when the site
-edge and ConsoleKit are on different networks.
+edge and BMC Console Kit are on different networks.
 
 ### Integrate site identity
 
 The site login component verifies the user and issues a short-lived
 credential with `sub`, Unix `exp`, and `aud: consolekit-browser-v1`. Use the
-[signing format](../consolekit/gateway/auth.py) as the reference. The
+[signing format](../bmc_console_kit/gateway/auth.py) as the reference. The
 credential consists of the unpadded base64url JSON payload, a period, and
 the unpadded base64url HMAC-SHA256 of the encoded payload. The site login
 component uses the identity signing key. The separate ticket key stays within
-ConsoleKit.
+BMC Console Kit.
 
 Set the credential as a `Secure`, `HttpOnly`, `SameSite=Strict`
 `__Host-consolekit` cookie with `Path=/` and no Domain attribute. The API
@@ -195,8 +195,8 @@ curl --fail --silent --show-error --header @"$identity_header" \
 1. Build a wheel with `uv build --wheel`. During the conductor image build,
    install the wheel with its Kubernetes extra into the Python environment
    that runs `ironic-conductor`. For example, if the wheel is staged at
-   `/tmp/consolekit-0.1.0a1-py3-none-any.whl`, use
-   `python -m pip install '/tmp/consolekit-0.1.0a1-py3-none-any.whl[kubernetes]'`.
+   `/tmp/bmc_console_kit-0.1.0a1-py3-none-any.whl`, use
+   `python -m pip install '/tmp/bmc_console_kit-0.1.0a1-py3-none-any.whl[kubernetes]'`.
    Use the wheel name printed by your build and rebuild the conductor image
    using your site's normal process.
 2. Copy the [conductor config](examples/ironic.json) and mount it at
@@ -245,7 +245,7 @@ spec:
 Save the edited resource as `proxy.local.yaml` and apply it with
 `kubectl -n "$namespace" apply -f proxy.local.yaml`. The Service name and port
 must match the deployed proxy. `ServiceConfigured` with `ready: Unknown`
-means the Service and port were found. Exercise the actual viewer route to
+means the Service exposes the requested port over TCP. Exercise the actual viewer route to
 confirm that it works.
 
 For `Managed` mode, use a Service name dedicated to this CR and add `image`,
@@ -256,6 +256,40 @@ RPC, TLS and the listening port, through that configuration file. Match the
 `proxyPeers` selector to the managed Pod label
 `consolekit.io/proxy: <proxy CR name>`. Confirm `ProxyListenerReady` and
 test the browser route. The CRD treats the mode and Service name as immutable.
+
+The Managed image must include the `ironic-novncproxy` executable and the
+stock noVNC web assets. Put the assets at the path configured for the Ironic
+proxy, which defaults to `/usr/share/novnc`. Verify that the configured
+listener serves the viewer page before testing a console URL issued by Ironic.
+
+When rotating the managed configuration, watch the CR's `status.observedGeneration`
+and `status.ready`. The new generation reaches `ProxyListenerReady` once the
+Deployment controller has observed its current spec and its sole replica is
+updated and available. An old pod may continue to serve during the rollout.
+
+To rehearse failure and recovery, use a disposable managed proxy with a working
+test configuration. Set `replacement` to a fresh Secret name in that namespace.
+
+```sh
+kubectl -n "$namespace" patch ironicconsoleproxy "$proxy" --type merge \
+  -p "{\"spec\":{\"configSecretName\":\"$replacement\"}}"
+kubectl -n "$namespace" get ironicconsoleproxy "$proxy" -w
+```
+
+Check that `status.observedGeneration` equals `metadata.generation` and the
+CR reports `ready: "False"` with `WaitingForProxy`. Then create the missing
+Secret from an approved **test** configuration.
+
+```sh
+kubectl -n "$namespace" create secret generic "$replacement" \
+  --from-file=ironic.conf=./test-ironic.conf
+kubectl -n "$namespace" wait "ironicconsoleproxy/$proxy" \
+  --for=jsonpath='{.status.reason}'=ProxyListenerReady --timeout=3m
+```
+
+Confirm the current generation reports ready and fetch `/vnc.html` through the
+proxy. To verify authenticated console traffic, continue with the Ironic API
+and viewer steps below.
 
 ### Exercise the Ironic API
 

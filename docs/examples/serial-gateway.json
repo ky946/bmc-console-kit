@@ -1,0 +1,33 @@
+{
+  "origin": "https://console.example.org",
+  "namespace": "consolekit",
+  "entryPointRef": "inventory",
+  "targets": {
+    "node-001-serial": {
+      "subjects": ["tenant-a/site-operator", "tenant-a/observer"],
+      "writer": "tenant-a/site-operator",
+      "accessModes": ["ReadOnly", "ReadWrite"],
+      "credentialsDirectory": "/var/run/consolekit/inventory",
+      "allocationID": "site-issued-allocation-id",
+      "grantRevision": "1",
+      "grantExpiresAt": 0,
+      "binding": {
+        "consoleType": "Serial",
+        "sourceRef": { "kind": "inventory", "deploymentID": "site-inventory", "resourceID": "node-001" },
+        "targetRef": { "authorityRef": "site-inventory", "id": "node-001" },
+        "entryPointRef": "inventory",
+        "backend": "openbmc-ssh",
+        "profileRef": "host-uart",
+        "endpoint": {
+          "address": "192.0.2.20",
+          "port": 2200,
+          "path": "/",
+          "server_name": "bmc.example.org"
+        },
+        "maxDurationSeconds": 300,
+        "readOnly": false,
+        "historySeconds": 0
+      }
+    }
+  }
+}

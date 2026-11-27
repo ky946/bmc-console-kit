@@ -1,0 +1,50 @@
+---
+- hosts: all
+  roles:
+    - ensure-helm
+  environment: "{{ consolekit_test_environment }}"
+  tasks:
+    - name: Prepare the envtest directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: envtest
+
+    - name: Validate CRDs with the pinned Kubernetes API server
+      block:
+        - name: Download the pinned Kubernetes test binaries
+          ansible.builtin.get_url:
+            url: "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v{{ envtest_version }}/envtest-v{{ envtest_version }}-linux-amd64.tar.gz"
+            checksum: "sha512:{{ envtest_sha512 }}"
+            dest: "{{ envtest.path }}/envtest.tar.gz"
+            mode: "0600"
+
+        - name: Extract the Kubernetes test binaries
+          ansible.builtin.unarchive:
+            src: "{{ envtest.path }}/envtest.tar.gz"
+            dest: "{{ envtest.path }}"
+            remote_src: true
+
+        - name: Run the CRD integration tests
+          ansible.builtin.command: make test-crds
+          args:
+            chdir: "{{ zuul.project.src_dir }}"
+          environment: "{{ consolekit_test_environment | combine({'KUBEBUILDER_ASSETS': envtest.path ~ '/controller-tools/envtest'}) }}"
+      always:
+        - name: Remove the temporary envtest directory
+          ansible.builtin.file:
+            path: "{{ envtest.path }}"
+            state: absent
+
+    - name: Lint and render the charts
+      ansible.builtin.command:
+        argv: "{{ item }}"
+        chdir: "{{ zuul.project.src_dir }}"
+      loop:
+        - [helm, lint, chart/bmc-console-kit-crds]
+        - [helm, template, consolekit-crds, chart/bmc-console-kit-crds, --include-crds]
+        - [helm, lint, chart/bmc-console-kit, -f, docs/examples/site-values.yaml]
+        - [helm, lint, chart/bmc-console-kit, -f, docs/examples/ironic-values.yaml]
+        - [helm, lint, chart/bmc-console-kit, -f, docs/examples/serial-values.yaml]
+        - [helm, template, consolekit, chart/bmc-console-kit, -f, docs/examples/site-values.yaml]
+        - [helm, template, consolekit, chart/bmc-console-kit, -f, docs/examples/ironic-values.yaml]
+        - [helm, template, consolekit, chart/bmc-console-kit, -f, docs/examples/serial-values.yaml]
