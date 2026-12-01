@@ -126,7 +126,14 @@ consolekit-ctl diagnose "$name" --kubeconfig "$kubeconfig" \
   --context "$context" --namespace "$namespace"
 ```
 
-For `RuntimeCleanupUnknown` or `UpstreamCleanupUnknown`:
+The operator retries a Pod create after a definite rejection, such as
+a quota denial, while the session is still eligible to start. Correct the
+cause of the rejection and watch the same session. If creation succeeded
+but its UID was never recorded, the operator can recover the UID from the
+owned Pod with the expected name and check its termination evidence.
+[Operator recovery checks](verification.md#access-revocation-and-operator-recovery)
+
+If the session remains in `RuntimeCleanupUnknown` or `UpstreamCleanupUnknown`, follow these steps.
 
 1. Record the exact session UID, claim UID, and recorded Pod UID.
 2. Verify that the old runtime has stopped. If its Pod disappeared on an

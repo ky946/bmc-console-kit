@@ -14,7 +14,7 @@ consoles through a site portal.
 The hardware-free tests exercise the host UART with emulated OpenBMC firmware.
 Physical firmware compatibility and inter-site routing require checks on the
 deployment. [Serial tests](serial.md#repeat-the-hardware-free-transport-tests) ·
-[Graphical tests](verification.md)
+[Graphical and operator checks](verification.md)
 
 ## Encrypted cross-environment access and single sign-on
 
@@ -27,8 +27,8 @@ client registration. [Keystone federation](https://docs.openstack.org/keystone/2
 and [Nova remote console access](https://docs.openstack.org/nova/latest/admin/remote-console-access.html).
 
 A portal or CLI that calls the BMC Console Kit API directly uses the existing
-site identity credential described below. The destination authorizes the target,
-current allocation, and access mode. The site's PKI authenticates the gateways
+site identity credential described below. The destination checks the subject, inventory target and access mode. Serial
+sessions also require the current allocation and an unexpired grant. The site's PKI authenticates the gateways
 and protects the inter-site connection for both serial and graphical traffic.
 
 ```text
@@ -55,7 +55,7 @@ Browser -- HTTPS/WSS --> Site A portal / OIDC-aware edge
 | Action | Portal behavior |
 | --- | --- |
 | Sign in to the portal | The portal uses its existing login and MFA policy. For example, a valid Keycloak SSO session can satisfy this step automatically. |
-| Click **Enable console** | The portal derives a short-lived signed credential from the authenticated session and calls the destination API over mTLS. The destination verifies that credential and checks the user's current tenant, target allocation, and requested access mode before creating the session. An authorized user with a valid login normally sees no prompt. A denied permission is reported as access denied. |
+| Click **Enable console** | The portal derives a short-lived signed credential from the authenticated session and calls the destination API over mTLS. The destination verifies the credential and the subject's access to the target and requested mode. For serial sessions it also checks the allocation grant. An authorized user with a valid login normally sees no prompt. A denied permission is reported as access denied. |
 | Click **Open console** | The portal obtains a short-lived attach ticket for that user, session UID, and access mode. The viewer presents it through the same-origin portal. The destination checks the current identity and ticket again on WebSocket upgrade. Sharing the viewer link alone grants no access. |
 | Reconnect | While the console session and authorization remain valid, the portal obtains a fresh ticket using the existing login. The site's identity provider prompts when interactive login or stronger MFA is required by policy. |
 | See a host login prompt | This prompt comes from the target OS over the serial or graphical console. The user signs in to the OS according to that host's own policy. |
@@ -100,12 +100,13 @@ access. Preserve the private key on the client for the native SSH workflow.
 [NICo SSH Console access](https://docs.nvidia.com/infra-controller/documentation/configuration-day-1/ssh-console-setup-and-access)
 
 **Expiry and revocation.** Cap a live stream at the earlier of the user
-credential and console session deadlines. Recheck the allocation and access
-mode during the stream. For prompt logout or administrative revocation, the
-portal or platform adapter must relay a verified grant withdrawal or close
+credential and console session deadlines. The gateway rechecks the inventory
+binding, subject and access mode during the stream. Serial checks also cover
+the allocation and grant revision. For prompt logout or administrative
+revocation, the portal or platform adapter must relay a verified grant withdrawal or close
 the affected session. Document and measure the maximum enforcement delay,
 including the credential-expiry bound if the notification is lost. Fail closed
-when the configured authorization freshness deadline is exceeded.
+when a configured serial grant expires.
 
 ### Verify a cross-site deployment
 

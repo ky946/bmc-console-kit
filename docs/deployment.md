@@ -14,6 +14,7 @@ Choose an entry point and copy its example into an ignored local file.
 | Entry point | Start from | Site inputs |
 | --- | --- | --- |
 | General BMC API and stock noVNC | [General Helm values](examples/site-values.yaml) and [gateway config](examples/gateway.json) | An HTTPS route, site login, BMC credentials, and a trusted BMC certificate. |
+| Inventory host serial | [Serial Helm values](examples/serial-values.yaml) and [serial gateway config](examples/serial-gateway.json) | An authorized allocation, a current grant and credentials for the selected serial transport. [Serial setup](serial.md#inventory-and-site-policy) |
 | Native Ironic | [Ironic Helm values](examples/ironic-values.yaml) and [conductor config](examples/ironic.json) | A conductor and an upstream ironic-novncproxy route, an approved node with Redfish driver data, and a trusted BMC certificate. |
 
 Set `namespace` to the namespace for the workload release. For an
@@ -37,7 +38,11 @@ kubectl get namespace "$namespace" >/dev/null || kubectl create namespace "$name
    `proxyPeers` selector must match the Pod that dials the session's RFB
    Service. For a proxy in another namespace, specify its
    `namespaceSelector` and `podSelector` in the same peer. Reuse one
-   canonical `targetRef` for aliases of the same BMC.
+   canonical `targetRef` for aliases of the same BMC. If the BMC emulator
+   runs in a Pod, set the binding's `endpointPeer.podSelector` to select
+   that Pod for runtime egress. Include a `namespaceSelector` in the
+   same peer for a target in another namespace. Keep the endpoint address
+   and port in the binding.
 3. Issue a serving certificate with the DNS SAN
    `consolekit-admission.<namespace>.svc`. Set `operator.admission.tlsSecretName`
    and the base64-encoded issuing CA bundle in `operator.admission.caBundle`.
@@ -127,6 +132,7 @@ Configure one HTTPS origin and route it to the two Services on port 8080.
 | --- | --- |
 | `/v1/` | `consolekit-api` |
 | `/websockify`, `/vnc.html` and the noVNC assets | `consolekit-viewer` |
+| `/serial` (WebSocket) and `/serial/history/{name}` (HTTP GET and DELETE for serial history) | `consolekit-viewer` |
 
 Preserve the browser Origin and WebSocket upgrade and omit URL query strings
 from ingress logs. Graphical sessions bind to the inventory target ID used to
