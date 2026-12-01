@@ -1,6 +1,6 @@
 # Deploy BMC Console Kit on Kubernetes
 
-Use Kubernetes 1.32 or newer, a CNI that enforces NetworkPolicy, Helm 3,
+Use Kubernetes 1.32 or newer, a CNI that enforces NetworkPolicy, Helm 3.16.4 or a compatible newer Helm 3 client,
 a kubectl version compatible with the cluster, and an administrative
 context for the intended cluster. Start
 with a disposable namespace and one approved BMC or controlled emulator.
@@ -64,6 +64,9 @@ and credentials outside the checkout.
 
 Install the CRD release once per cluster. Install one workload release per
 namespace. Use the edited values file from the previous step.
+The workload webhook uses `matchConditions`. Helm 3.11.2 installed the
+chart on the test cluster but failed to patch this field when adding a
+second producer. Helm 3.16.4 completed the same upgrade and rollback.
 
 ```sh
 values=site.local.yaml
@@ -115,8 +118,9 @@ kubectl -n "$namespace" create secret generic consolekit-inventory-credentials \
 ```
 
 Run the [chart install](#install-the-charts) with `general.enabled: true`.
-The API and viewer load the settings and signing keys at startup. Roll
-both Deployments after changing those files.
+The API and viewer reread the projected inventory for authorization. A change
+to `targets` takes effect once kubelet projects the new Secret into each Pod.
+Roll both Deployments for startup settings such as signing keys or origin.
 Configure one HTTPS origin and route it to the two Services on port 8080.
 
 | Route | Service |
@@ -125,7 +129,13 @@ Configure one HTTPS origin and route it to the two Services on port 8080.
 | `/websockify`, `/vnc.html` and the noVNC assets | `consolekit-viewer` |
 
 Preserve the browser Origin and WebSocket upgrade and omit URL query strings
-from ingress logs. The gateway checks authorization while relaying the stream.
+from ingress logs. Graphical sessions bind to the inventory target ID used to
+open them. Removing that target, the owner’s grant, or the granted access mode
+denies new tickets and disconnects an attached viewer on the next authorization
+check (every two seconds after the gateway sees the updated inventory).
+During upgrade, close existing graphical inventory sessions and reopen with
+a fresh idempotency key. Older sessions lack the immutable target annotation
+needed to authorize viewing. Their owners can still request closure.
 Use [cross-site mutual TLS](operator-guide.md#cross-site-gateway-security) when the site
 edge and BMC Console Kit are on different networks.
 
@@ -229,7 +239,12 @@ runtime stops, disable it before requesting a fresh viewer URL.
 ### Connect the proxy
 
 Use the site's configured upstream proxy and noVNC URL. The `IronicConsoleProxy`
-resource can observe its Service in `External` mode.
+resource can observe its Service in `External` mode. Configure Ironic
+`[vnc] public_url` with the HTTPS stock viewer URL reachable from the
+browser, including the viewer HTML path. A Kubernetes Service DNS name is
+suitable only for clients that can resolve and reach it. Horizon uses the
+logged-in project's Ironic permissions. Test with a node the project is
+authorized to see.
 
 ```yaml
 apiVersion: consolekit.io/v1alpha1
@@ -261,6 +276,15 @@ The Managed image must include the `ironic-novncproxy` executable and the
 stock noVNC web assets. Put the assets at the path configured for the Ironic
 proxy, which defaults to `/usr/share/novnc`. Verify that the configured
 listener serves the viewer page before testing a console URL issued by Ironic.
+
+The upstream proxy can log the full WebSocket request path at INFO. To suppress these
+records, append `ironic.console.websocketproxy=WARNING` to
+the proxy's effective oslo `[DEFAULT] default_log_levels`. Preserve the site's other logger settings. If a logging config file
+overrides oslo defaults, set the equivalent logger level there. Apply this
+to both external and managed proxies. Omit query strings from ingress access
+logs or disable access logging on the console route. Verify with a disposable
+native link, exercise a valid and a retired attach, and check each log layer
+for the exact test token without printing it.
 
 When rotating the managed configuration, watch the CR's `status.observedGeneration`
 and `status.ready`. The new generation reaches `ProxyListenerReady` once the
@@ -353,6 +377,13 @@ The operator guide covers [preflight and diagnosis](operator-guide.md#preflight-
 and [claim recovery](operator-guide.md#recover-a-claim-when-cleanup-is-uncertain).
 
 ## Upgrade and rollback
+
+Keep the native viewer route independent of Services removed by a general
+gateway rollback. Removing a referenced Service can trigger an ingress reload that
+interrupts other WebSockets when the worker shuts down. Keep the native
+route on a stable Service throughout the rollout.
+Exercise a live keystroke on each side of the change. A healthy runtime UID
+alone cannot establish that the original browser socket survived.
 
 1. Record the active workload revision, reviewed values, conductor provider
    and proxy route. Close affected sessions through their originating path

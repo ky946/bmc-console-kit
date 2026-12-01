@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from aiohttp import ClientSession, WSMsgType, WSServerHandshakeError, web
 
-from bmc_console_kit.core.kube import runtime_name, stable_name
+from bmc_console_kit.core.kube import runtime_name, session_document, stable_name
 from bmc_console_kit.gateway import app
 from bmc_console_kit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, owner_id
 from bmc_console_kit.runtime.main import Session
@@ -26,6 +26,29 @@ FRAMES_PER_STREAM = 1000
 RECONNECTS_PER_STREAM = 4
 GATEWAY_HOLD_SECONDS = 6
 FRAME_REQUEST = struct.pack("!BBHHHH", 3, 0, 0, 0, WIDTH, HEIGHT)
+
+
+def graphical_fixture(gateway, name, uid, mode):
+    binding = {
+        "sourceRef": {"kind": "inventory", "deploymentID": "site", "resourceID": name},
+        "targetRef": {"authorityRef": "site", "id": name},
+        "entryPointRef": gateway.entry,
+        "backend": "rfb-fixture",
+        "profileRef": "fixture",
+    }
+    gateway.targets[name] = {"binding": binding, "subjects": ["fixture"], "accessModes": [mode]}
+    doc = session_document(
+        name,
+        binding,
+        mode,
+        30,
+        {
+            "consolekit.io/owner": owner_id("fixture"),
+            "consolekit.io/inventory-target": name,
+        },
+    )
+    doc["metadata"].update(uid=uid, generation=1)
+    return doc
 
 
 @asynccontextmanager
@@ -155,17 +178,7 @@ async def exercise_gateway():
         name = stable_name("loopback", str(index))
         uid = f"load-{index}"
         sessions[name] = {
-            "metadata": {
-                "name": name,
-                "uid": uid,
-                "generation": 1,
-                "annotations": {"consolekit.io/owner": owner_id("fixture")},
-            },
-            "spec": {
-                "entryPointRef": "inventory",
-                "desiredState": "Open",
-                "accessMode": "ReadOnly",
-            },
+            **graphical_fixture(gateway, name, uid, "ReadOnly"),
             "status": {
                 "phase": "Ready",
                 "observedGeneration": 1,

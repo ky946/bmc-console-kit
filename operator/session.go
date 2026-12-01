@@ -284,6 +284,14 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 		return err
 	}
 	if err := r.client.Create(ctx, &pod); err != nil {
+		// These API responses reject this create before persisting the Pod.
+		// Retain the attempt on timeouts, conflicts and other uncertain results.
+		if api.IsForbidden(err) || api.IsInvalid(err) || api.IsBadRequest(err) || api.IsUnauthorized(err) {
+			delete(claim.Data, "attempt")
+			if updateErr := r.client.Update(ctx, claim); updateErr != nil {
+				return errors.Join(err, updateErr)
+			}
+		}
 		return err
 	}
 	claim.Data["podUID"] = string(pod.UID)
@@ -313,8 +321,13 @@ func (r *SessionReconciler) close(ctx context.Context, obj *unstructured.Unstruc
 		closedReason = previousReason
 	}
 	if claim != nil && claim.Data["attempt"] != "" && claim.Data["cleanup"] != "confirmed" {
-		if api.IsNotFound(podErr) || !ownedBy(&pod, obj) || claim.Data["podUID"] != string(pod.UID) {
+		if api.IsNotFound(podErr) || !ownedBy(&pod, obj) || claim.Data["attempt"] != pod.Name ||
+			(claim.Data["podUID"] != "" && claim.Data["podUID"] != string(pod.UID)) {
 			return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, obj, expires, "Closing", "RuntimeCleanupUnknown", nil)
+		}
+		if claim.Data["podUID"] == "" {
+			claim.Data["podUID"] = string(pod.UID)
+			return recheck, r.client.Update(ctx, claim)
 		}
 		if pod.Status.Phase != core.PodSucceeded && pod.Status.Phase != core.PodFailed {
 			r.requestStop(ctx, key, pod.Status.PodIP)

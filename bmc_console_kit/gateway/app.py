@@ -133,21 +133,27 @@ class Gateway:
         owner = meta.get("consolekit.io/owner") == owner_id(subject)
         if spec["entryPointRef"] != self.entry:
             raise web.HTTPNotFound()
-        if spec.get("consoleType", "Graphical") == "Graphical":
-            if not owner:
-                raise web.HTTPNotFound()
-            return session, spec["accessMode"], None
+        kind = spec.get("consoleType", "Graphical")
+        if kind == "Graphical" and not owner:
+            raise web.HTTPNotFound()
         target = self.inventory().get(meta.get("consolekit.io/inventory-target"))
-        if not target or target.get("allocationID") != meta.get("consolekit.io/allocation"):
+        if not target:
             raise web.HTTPForbidden()
         binding = target["binding"]
         if (
-            binding.get("consoleType") != "Serial"
+            binding.get("consoleType", "Graphical") != kind
+            or binding.get("entryPointRef") != self.entry
             or binding.get("targetRef") != spec.get("targetRef")
             or binding.get("sourceRef") != spec.get("sourceRef")
             or binding.get("profileRef") != spec.get("profileRef")
             or binding["backend"] != spec["backendRef"]["name"]
         ):
+            raise web.HTTPForbidden()
+        if kind == "Graphical":
+            if subject not in target["subjects"] or spec["accessMode"] not in target["accessModes"]:
+                raise web.HTTPForbidden()
+            return session, spec["accessMode"], None
+        if target.get("allocationID") != meta.get("consolekit.io/allocation"):
             raise web.HTTPForbidden()
         role = self.serial_policy(target, subject, owner)
         if spec["accessMode"] == "ReadOnly" or "ReadWrite" not in target["accessModes"]:
@@ -202,18 +208,16 @@ class Gateway:
         kind = payload.get("consoleType", "Graphical")
         if kind not in ("Graphical", "Serial") or kind != binding.get("consoleType", "Graphical"):
             raise web.HTTPForbidden()
-        annotations = {"consolekit.io/owner": owner_id(actor["sub"])}
+        annotations = {
+            "consolekit.io/owner": owner_id(actor["sub"]),
+            "consolekit.io/inventory-target": target_id,
+        }
         access = payload.get("accessMode", "ReadOnly")
         if kind == "Serial":
             role = self.serial_policy(target, actor["sub"], True)
             if access == "ReadWrite" and role != access:
                 raise web.HTTPForbidden()
-            annotations.update(
-                {
-                    "consolekit.io/inventory-target": target_id,
-                    "consolekit.io/allocation": target["allocationID"],
-                }
-            )
+            annotations["consolekit.io/allocation"] = target["allocationID"]
         duration = payload.get("durationSeconds", binding["maxDurationSeconds"])
         if (
             access not in target["accessModes"]
@@ -433,12 +437,11 @@ class Gateway:
                 await self.serial_command(
                     reader, writer, WRITE if claims["mode"] == "ReadWrite" else READ
                 )
-                # Opening the transport can take several seconds. Check the
-                # same grant and route again before exposing it to the viewer.
-                async with asyncio.timeout(4):
-                    _, expires = await self.attach_route(actor, claims)
-                if time.time() >= min(expires, actor["exp"], claims["exp"]):
-                    raise web.HTTPForbidden()
+            # Opening the transport can take several seconds.
+            async with asyncio.timeout(4):
+                _, expires = await self.attach_route(actor, claims)
+            if time.time() >= min(expires, actor["exp"], claims["exp"]):
+                raise web.HTTPForbidden()
             await socket.prepare(request)
             if serial:
                 LOG.info("SerialAttach uid=%s mode=%s", claims["uid"], claims["mode"])

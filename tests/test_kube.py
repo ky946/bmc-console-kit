@@ -35,6 +35,7 @@ def test_delete_closed_passes_preconditions_to_the_kubernetes_client():
     sessions.namespace = "test"
     sessions.objects = CustomObjectsApi(api)
 
+    api.call_api.side_effect = [{}, ApiException(status=404)]
     sessions.delete_closed(
         {
             "metadata": {"name": "old-session", "uid": "old-uid", "resourceVersion": "12"},
@@ -42,11 +43,38 @@ def test_delete_closed_passes_preconditions_to_the_kubernetes_client():
         }
     )
 
-    request = api.call_api.call_args
+    request, observation = api.call_api.call_args_list
+    assert observation.args[1] == "GET"
     assert request.args[1] == "DELETE"
     assert request.args[2]["name"] == "old-session"
     assert request.kwargs["body"].preconditions.uid == "old-uid"
     assert request.kwargs["body"].preconditions.resource_version == "12"
+
+
+@pytest.mark.parametrize("replacement", [ApiException(status=404), {"metadata": {"uid": "new"}}])
+def test_reopen_waits_for_old_uid_to_disappear(sessions, monkeypatch, replacement):
+    old = {
+        "metadata": {"name": "session", "uid": "old", "resourceVersion": "1"},
+        "status": {"phase": "Closed"},
+    }
+    sessions.objects.get_namespaced_custom_object.side_effect = [old, replacement]
+    sleep = Mock()
+    monkeypatch.setattr("bmc_console_kit.core.kube.time.sleep", sleep)
+    sessions.delete_closed(old)
+    sleep.assert_called_once()
+    sessions.objects.delete_namespaced_custom_object.assert_called_once()
+
+
+def test_reopen_bounds_wait_for_finalization(sessions, monkeypatch):
+    old = {
+        "metadata": {"name": "session", "uid": "old", "resourceVersion": "1"},
+        "status": {"phase": "Closed"},
+    }
+    sessions.objects.get_namespaced_custom_object.return_value = old
+    monkeypatch.setattr("bmc_console_kit.core.kube.time.monotonic", Mock(side_effect=[10, 15]))
+    with pytest.raises(TimeoutError, match="deletion is pending"):
+        sessions.delete_closed(old)
+    sessions.objects.delete_namespaced_custom_object.assert_called_once()
 
 
 def test_create_retry_returns_original_closed_session(sessions, document):

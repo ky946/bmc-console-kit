@@ -15,10 +15,10 @@ from aiohttp import ClientConnectionError, ClientSession, WSMsgType, WSServerHan
 from bmc_console_kit.client import ConsoleClient
 from bmc_console_kit.core.kube import runtime_name, stable_name
 from bmc_console_kit.gateway import app, mtls
-from bmc_console_kit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue, owner_id
+from bmc_console_kit.gateway.auth import ATTACH_AUDIENCE, IDENTITY_AUDIENCE, issue
 from bmc_console_kit.runtime.rfb import VERSION
 from tests.firmware.run import type_input
-from tests.load import runtime
+from tests.load import graphical_fixture, runtime
 
 pytestmark = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl required")
 ORIGIN = "https://console.example.test"
@@ -138,33 +138,21 @@ async def serve(application, tls):
 def session_gateway():
     now = int(time.time())
     name, uid = stable_name("tls-fixture"), "fixture-uid"
+    sessions = {}
     handler = app.Gateway(
         {"origin": ORIGIN, "namespace": "test", "entryPointRef": "inventory"},
         b"i" * 32,
         b"t" * 32,
-        {
-            name: {
-                "metadata": {
-                    "name": name,
-                    "uid": uid,
-                    "generation": 1,
-                    "annotations": {"consolekit.io/owner": owner_id("fixture")},
-                },
-                "spec": {
-                    "entryPointRef": "inventory",
-                    "desiredState": "Open",
-                    "accessMode": "ReadWrite",
-                },
-                "status": {
-                    "phase": "Ready",
-                    "sessionUID": uid,
-                    "observedGeneration": 1,
-                    "expiresAt": datetime.fromtimestamp(now + 30, UTC).isoformat(),
-                    "endpoint": {"host": f"{runtime_name(uid)}.test.svc", "port": 5900},
-                },
-            },
-        },
+        sessions,
     )
+    sessions[name] = graphical_fixture(handler, name, uid, "ReadWrite")
+    sessions[name]["status"] = {
+        "phase": "Ready",
+        "sessionUID": uid,
+        "observedGeneration": 1,
+        "expiresAt": datetime.fromtimestamp(now + 30, UTC).isoformat(),
+        "endpoint": {"host": f"{runtime_name(uid)}.test.svc", "port": 5900},
+    }
     identity = issue(
         handler.identity_key, {"aud": IDENTITY_AUDIENCE, "exp": now + 30, "sub": "fixture"}
     )
@@ -185,6 +173,7 @@ def session_gateway():
 
 def serial_binding(session, backend="serial-tcp", **settings):
     binding = {
+        "entryPointRef": "inventory",
         "consoleType": "Serial",
         "sourceRef": {"kind": "inventory", "deploymentID": "site", "resourceID": "uart"},
         "targetRef": {"authorityRef": "site", "id": "uart"},
@@ -285,6 +274,35 @@ def test_peer_allowlist_rejects_missing_and_wildcard_names(tmp_path):
     for invalid in ([], ["*.example.test"], ["edge.example.test."], "edge.example.test"):
         with pytest.raises(ValueError, match="mTLS"):
             mtls.configure(tmp_path, invalid)
+
+
+async def test_graphical_revocation_disconnects_open_viewer(certificates, tmp_path, monkeypatch):
+    handler, name, identity, ticket = session_gateway()
+    tls, middleware = server_context(certificates, tmp_path, ["new"])
+    async with runtime("rfb-fixture") as (port, _, session):
+
+        async def dial(host, service_port):
+            return await asyncio.open_connection("127.0.0.1", port)
+
+        monkeypatch.setattr(
+            app, "asyncio", SimpleNamespace(**{**vars(asyncio), "open_connection": dial})
+        )
+        viewer = app.application(handler, "viewer", peer_middleware=middleware, assets=tmp_path)
+        async with serve(viewer, tls) as origin, ClientSession() as client:
+            options = {
+                "params": {"ticket": ticket},
+                "protocols": ("binary",),
+                "headers": {"Origin": ORIGIN, "Cookie": f"{app.COOKIE}={identity}"},
+                "ssl": client_context(certificates, "new"),
+            }
+            async with client.ws_connect(origin + "/websockify", **options) as ws:
+                assert (await ws.receive(timeout=3)).data == VERSION
+                handler.targets[name]["subjects"].clear()
+                assert (await ws.receive(timeout=5)).type == WSMsgType.CLOSE
+            with pytest.raises(WSServerHandshakeError) as denied:
+                await client.ws_connect(origin + "/websockify", **options)
+            assert denied.value.status == 403
+            await asyncio.wait_for(session.idle.wait(), 3)
 
 
 @pytest.mark.parametrize("withdrawal", ["revoke", "reassign", "handoff", "expire", "unreadable"])

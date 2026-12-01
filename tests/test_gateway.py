@@ -111,7 +111,10 @@ def session(gateway):
         gateway.targets["node"]["binding"],
         "ReadOnly",
         60,
-        {"consolekit.io/owner": auth.owner_id("operator")},
+        {
+            "consolekit.io/owner": auth.owner_id("operator"),
+            "consolekit.io/inventory-target": "node",
+        },
     )
     session["metadata"].update(uid="session-uid", generation=1)
     session["status"] = {
@@ -176,6 +179,27 @@ async def test_gateway_rejects_writes_to_read_only_target(gateway, session):
         await gateway.create(request)
 
     gateway.sessions.create.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["removed", "subject", "mode", "binding", "legacy"])
+async def test_graphical_ticket_rechecks_bound_inventory(gateway, session, change):
+    gateway.sessions.get.return_value = session
+    request = browser_request(gateway, session)
+    assert (await gateway.ticket(request)).status == 200
+    target = gateway.targets["node"]
+    gateway.targets["other-alias"] = {**target, "subjects": ["operator"]}
+    if change == "removed":
+        del gateway.targets["node"]
+    elif change == "subject":
+        target["subjects"] = []
+    elif change == "mode":
+        target["accessModes"] = []
+    elif change == "binding":
+        target["binding"]["profileRef"] = "replacement"
+    else:
+        del session["metadata"]["annotations"]["consolekit.io/inventory-target"]
+    with pytest.raises(web.HTTPForbidden):
+        await gateway.ticket(request)
 
 
 @pytest.mark.parametrize("mismatch", ["subject", "entry"])
@@ -245,38 +269,35 @@ async def test_websocket_rejects_different_browser_origin(gateway, session):
     gateway.sessions.get.assert_not_called()
 
 
-@pytest.mark.parametrize(("identity_lifetime", "session_lifetime"), [(0, 60), (60, 0)])
-async def test_proxy_closes_both_ends_at_first_deadline(
-    gateway, monkeypatch, identity_lifetime, session_lifetime
+@pytest.mark.parametrize(
+    ("identity_lifetime", "session_lifetime", "ticket_lifetime"),
+    [(0, 60, 30), (60, 0, 30), (60, 60, 0)],
+)
+async def test_proxy_checks_first_deadline_before_upgrading(
+    gateway, monkeypatch, identity_lifetime, session_lifetime, ticket_lifetime
 ):
-    async def idle():
-        await asyncio.Event().wait()
-        yield
-
     socket = Mock(
+        prepared=False,
         can_prepare=Mock(return_value=SimpleNamespace(ok=True)),
         prepare=AsyncMock(),
-        close=AsyncMock(),
     )
-    socket.__aiter__ = Mock(side_effect=idle)
     writer = Mock()
     reader = asyncio.StreamReader()
     dial = AsyncMock(return_value=(reader, writer))
     monkeypatch.setattr(app.web, "WebSocketResponse", Mock(return_value=socket))
     monkeypatch.setattr(app.asyncio, "open_connection", dial)
-
-    result = await gateway.proxy(
-        Mock(),
-        {"sub": "operator", "exp": NOW + identity_lifetime},
-        {},
-        "runtime",
-        NOW + session_lifetime,
-    )
-
-    assert result is socket
+    gateway.attach_route = AsyncMock(return_value=("runtime", NOW + session_lifetime))
+    with pytest.raises(web.HTTPForbidden):
+        await gateway.proxy(
+            Mock(),
+            {"sub": "operator", "exp": NOW + identity_lifetime},
+            {"exp": NOW + ticket_lifetime},
+            "runtime",
+            NOW + session_lifetime,
+        )
     dial.assert_awaited_once_with("runtime", 5900)
     writer.close.assert_called_once()
-    socket.close.assert_awaited_once()
+    socket.prepare.assert_not_awaited()
 
 
 async def test_gateway_errors_keep_kubernetes_details_out_of_response():

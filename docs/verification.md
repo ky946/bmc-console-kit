@@ -52,3 +52,15 @@ Check the exact input on the target firmware when choosing a
 
 Run `make test-backend` to install the example backend in a fresh environment
 and check plugin discovery, input and cleanup. [Backend adoption](operator-guide.md#adopt-a-backend)
+
+## Access revocation and operator recovery
+
+| Check on a disposable deployment | Expected behavior |
+| --- | --- |
+| Remove the viewer's inventory grant while a writable socket is active. Try to reuse the old ticket once the new settings are visible to the gateway. | The stream closes and both reattachment and ticket renewal are denied. Measure from the grant update to closure, including Kubernetes Secret propagation. |
+| Temporarily prevent runtime Pod creation with a namespace quota, then restore the quota while the session is eligible to start. | The operator retries the same session and creates a single owned runtime. |
+| Run the operator reconciliation tests with `(cd operator && go test ./...)`. Inspect claim and runtime identities via the operator CLI if cleanup stalls during a deployment check. | The operator identifies an owned terminal Pod even when the session lacks its recorded runtime UID. The target stays claimed until cleanup is confirmed. |
+| Exercise an ingress or gateway rollback while an independent native session remains open. | Input sent over the original socket still reaches the fixture. After closing the session, the target is available for a new claim. |
+
+[Claim diagnosis and recovery](operator-guide.md#recover-a-claim-when-cleanup-is-uncertain) ·
+[Upgrade and rollback](deployment.md#upgrade-and-rollback)

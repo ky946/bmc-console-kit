@@ -244,6 +244,36 @@ func TestReconcileRecoversPodCreateWithoutDuplicatingAttempt(t *testing.T) {
 	}
 }
 
+func TestRetryAfterPodAdmissionRejectsCreate(t *testing.T) {
+	ctx := context.Background()
+	obj, site := sessionFixture(t, "inventory", time.Now())
+	obj.SetFinalizers([]string{finalizer})
+	creates := 0
+	kube := fake.NewClientBuilder().WithObjects(obj, sessionSecret(obj)).
+		WithStatusSubresource(resource("ConsoleSession")).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, item client.Object, opts ...client.CreateOption) error {
+				if pod, ok := item.(*core.Pod); ok {
+					creates++
+					if creates == 1 {
+						return api.NewForbidden(core.Resource("pods"), pod.Name, errors.New("quota exceeded"))
+					}
+					pod.UID = "accepted"
+				}
+				return c.Create(ctx, item, opts...)
+			},
+		}).Build()
+	r := SessionReconciler{client: kube, namespace: testNamespace, site: site}
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); !api.IsForbidden(err) {
+		t.Fatalf("expected quota rejection, got %v", err)
+	}
+	reconcileState(t, &r, obj, "Starting", "RuntimeCreated")
+	claim, err := r.claim(ctx, obj, site.Bindings[0].Target, false)
+	if err != nil || creates != 2 || claim.Data["podUID"] != "accepted" {
+		t.Fatalf("rejected create did not recover: creates=%d err=%v", creates, err)
+	}
+}
+
 func TestExpiredSessionReleasesClaimOnlyAfterConfirmedRuntimeCleanup(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -253,6 +283,7 @@ func TestExpiredSessionReleasesClaimOnlyAfterConfirmedRuntimeCleanup(t *testing.
 		phase, reason string
 	}{
 		{"confirmed", "runtime-uid", "cleanup-confirmed", 0, "Closed", "CleanupConfirmed"},
+		{"expired before UID persisted", "runtime-uid", "cleanup-confirmed", 0, "Closed", "CleanupConfirmed"},
 		{"uncertain", "runtime-uid", "cleanup-uncertain", 1, "Closing", "UpstreamCleanupUnknown"},
 		{"replacement", "different-uid", "cleanup-confirmed", 0, "Closing", "RuntimeCleanupUnknown"},
 		{"startup failure", "runtime-uid", "startup-failed:BackendUnavailable", 2, "Closed", "BackendUnavailable"},
@@ -296,9 +327,18 @@ func TestExpiredSessionReleasesClaimOnlyAfterConfirmedRuntimeCleanup(t *testing.
 				t.Fatal(err)
 			}
 			claim.Data["attempt"] = pod.Name
-			claim.Data["podUID"] = "runtime-uid"
+			if tc.name != "expired before UID persisted" {
+				claim.Data["podUID"] = "runtime-uid"
+			}
 			if err := kube.Update(ctx, claim); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "expired before UID persisted" {
+				reconcileSession(t, &r, obj)
+				observed, err := r.claim(ctx, obj, target, false)
+				if err != nil || observed.Data["podUID"] != string(pod.UID) {
+					t.Fatalf("failed to recover the terminal Pod UID: %v", err)
+				}
 			}
 			if stopBeforeSecretDeletion {
 				key := client.ObjectKeyFromObject(obj)

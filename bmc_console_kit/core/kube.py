@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from kubernetes import client, config
@@ -154,19 +155,39 @@ class Sessions:
         if session.get("status", {}).get("phase") != "Closed":
             raise ValueError("cleanup is unconfirmed")
         metadata = session["metadata"]
-        self.objects.delete_namespaced_custom_object(
-            GROUP,
-            VERSION,
-            self.namespace,
-            PLURAL,
-            metadata["name"],
-            body=client.V1DeleteOptions(
-                preconditions=client.V1Preconditions(
-                    uid=metadata["uid"], resource_version=metadata["resourceVersion"]
-                )
-            ),
-            _request_timeout=TIMEOUT,
-        )
+        try:
+            self.objects.delete_namespaced_custom_object(
+                GROUP,
+                VERSION,
+                self.namespace,
+                PLURAL,
+                metadata["name"],
+                body=client.V1DeleteOptions(
+                    preconditions=client.V1Preconditions(
+                        uid=metadata["uid"], resource_version=metadata["resourceVersion"]
+                    )
+                ),
+                _request_timeout=TIMEOUT,
+            )
+        except ApiException as error:
+            if error.status == 404:
+                return
+            raise
+
+        # DELETE can return before finalization releases the deterministic name.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                current = self.get(metadata["name"])
+            except ApiException as error:
+                if error.status == 404:
+                    return
+                raise
+            if current["metadata"]["uid"] != metadata["uid"]:
+                return
+            if time.monotonic() >= deadline:
+                raise TimeoutError("closed session deletion is pending")
+            time.sleep(0.2)
 
 
 def read_credentials(directory: Path) -> dict[str, str]:
