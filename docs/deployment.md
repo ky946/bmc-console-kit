@@ -211,8 +211,8 @@ curl --fail --silent --show-error --header @"$identity_header" \
 1. Build a wheel with `uv build --wheel`. During the conductor image build,
    install the wheel with its Kubernetes extra into the Python environment
    that runs `ironic-conductor`. For example, if the wheel is staged at
-   `/tmp/bmc_console_kit-0.1.0a1-py3-none-any.whl`, use
-   `python -m pip install '/tmp/bmc_console_kit-0.1.0a1-py3-none-any.whl[kubernetes]'`.
+   `/tmp/bmc_console_kit-0.1.0-py3-none-any.whl`, use
+   `python -m pip install '/tmp/bmc_console_kit-0.1.0-py3-none-any.whl[kubernetes]'`.
    Use the wheel name printed by your build and rebuild the conductor image
    using your site's normal process.
 2. Copy the [conductor config](examples/ironic.json) and mount it at

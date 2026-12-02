@@ -36,7 +36,8 @@ The operator grants one session ownership of a target and starts its runtime
 Pod. Viewers attach through the proxy or gateway for their access path.
 A ready RFB listener still needs a browser check for video and input.
 
-The operator and CRDs are pre-release. Production support for a BMC model requires a close
+The Python package and both Helm charts use version `0.1.0`. The Kubernetes
+CRDs use the `v1alpha1` API. Production support for a BMC model requires a close
 and input test on the exact firmware.
 
 ## Start here

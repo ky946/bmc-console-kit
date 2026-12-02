@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "example-transport"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["bmc-console-kit>=0.1.0a1,<0.2"]
+dependencies = ["bmc-console-kit>=0.1.0,<0.2"]
 
 [project.entry-points."consolekit.serial.v1"]
 example-serial = "example_transport:Backend"
