@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Stock noVNC picture, controlled keyboard and reconnect checks."""
 
 import argparse

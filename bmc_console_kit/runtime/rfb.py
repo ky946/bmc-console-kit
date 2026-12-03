@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """RFB handshake and client message limits at the BMC boundary."""
 
 import asyncio

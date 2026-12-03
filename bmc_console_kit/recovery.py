@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Diagnose a Kubernetes session and submit verified recovery evidence."""
 
 import re

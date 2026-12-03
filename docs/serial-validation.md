@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Validate host serial consoles
 
 Run these checks from the repository root after installing the development

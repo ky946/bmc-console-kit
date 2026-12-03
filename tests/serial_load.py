@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Measure ConsoleKit serial on loopback with bounded, reproducible workloads."""
 
 import asyncio

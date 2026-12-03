@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """RFC 2217 serial-server data mode. The site owns baud rate and control lines."""
 
 import asyncio

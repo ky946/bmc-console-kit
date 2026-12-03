@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Example ConsoleKit backend for an isolated RFB test fixture."""
 
 import asyncio

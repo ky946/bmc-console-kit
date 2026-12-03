@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Encrypted IPMI SOL with a dedicated ipmitool process for each attachment."""
 
 import asyncio

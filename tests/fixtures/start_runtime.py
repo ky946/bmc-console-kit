@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Start the fixture runtime with a new absolute lifetime for each test run."""
 
 import json

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 ARG CONSOLEKIT_RUNTIME_IMAGE
 FROM ghcr.io/astral-sh/uv:0.10.9 AS uv-tool
 FROM $CONSOLEKIT_RUNTIME_IMAGE AS plugin-build

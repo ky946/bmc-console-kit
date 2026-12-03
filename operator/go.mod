@@ -1,3 +1,6 @@
+// Copyright (c) 2026 WISTRON, Inc.
+// SPDX-License-Identifier: Apache-2.0
+
 module example.org/consolekit/operator
 
 go 1.26.0

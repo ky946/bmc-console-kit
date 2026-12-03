@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Boot a disposable guest. Exercise its COM1 through an independently selectable backend."""
 
 import argparse

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Byte transports selected by the site binding. SSH never loads ambient identities."""
 
 import asyncio

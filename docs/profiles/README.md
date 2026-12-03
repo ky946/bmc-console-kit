@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Backend profiles
 
 A backend profile identifies the settings tested for a target. Before

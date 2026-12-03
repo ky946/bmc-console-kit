@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Contributing to BMC Console Kit
 
 ## Develop and test

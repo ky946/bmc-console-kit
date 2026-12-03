@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 .PHONY: test-unit test-crds test-load test-backend test-firmware
 COVERAGE_DIR ?= $(CURDIR)/artifacts/coverage
 coverage_path := $(abspath $(COVERAGE_DIR))

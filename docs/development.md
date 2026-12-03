@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Develop BMC Console Kit
 
 Run the examples from the repository root. The development environment uses

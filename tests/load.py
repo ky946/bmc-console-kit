@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Bounded ConsoleKit load checks using only disposable loopback fixtures."""
 
 import argparse

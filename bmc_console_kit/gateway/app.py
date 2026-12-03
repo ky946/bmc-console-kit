@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Inventory Console API and byte-transparent WebSocket entry point for stock noVNC."""
 
 import asyncio

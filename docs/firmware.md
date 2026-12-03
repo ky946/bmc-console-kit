@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Test graphical consoles and firmware
 
 Start with the Compose fixture to check stock noVNC and the runtime. Use

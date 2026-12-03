@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 FROM golang:1.26.11-bookworm AS build
 WORKDIR /build
 COPY go.mod go.sum ./

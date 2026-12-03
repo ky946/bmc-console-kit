@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Console operations and recovery
 
 Use `consolekit-ctl` or the Python client to manage inventory sessions. Use

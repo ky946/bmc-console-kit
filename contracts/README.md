@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # BMC Console Kit v1 interfaces
 
 Use the platform adapter interface to create and close sessions. Use a

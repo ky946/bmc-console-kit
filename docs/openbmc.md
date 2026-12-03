@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # BMC Console Kit with OpenBMC
 
 A KVM-enabled OpenBMC build serves the host screen and accepts keyboard and

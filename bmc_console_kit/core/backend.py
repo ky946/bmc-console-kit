@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """The in-image BMC transport plugin interface."""
 
 from dataclasses import dataclass

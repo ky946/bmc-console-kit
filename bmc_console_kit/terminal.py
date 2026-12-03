@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """POSIX local terminal attachment over a verified, same-origin WebSocket."""
 
 import asyncio

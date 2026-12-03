@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Exercise the optional compute class without installing Nova on the developer host."""
 
 import importlib.util

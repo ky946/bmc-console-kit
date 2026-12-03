@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Validate graphical consoles
 
 Run `make test-unit` from the repository root, then follow the checks for

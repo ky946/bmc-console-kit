@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Boot and qualify the pinned OpenBMC reference with a disposable host surrogate."""
 
 import argparse

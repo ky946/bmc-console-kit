@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 import importlib.util
 import sys
 from datetime import UTC, datetime, timedelta

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 WISTRON, Inc.
+// SPDX-License-Identifier: Apache-2.0
+
 // The reference guest only exposes a loopback relay to the disposable host surrogate.
 package main
 

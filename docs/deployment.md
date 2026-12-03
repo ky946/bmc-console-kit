@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Deploy BMC Console Kit on Kubernetes
 
 Use Kubernetes 1.32 or newer, a network plugin that enforces NetworkPolicy,

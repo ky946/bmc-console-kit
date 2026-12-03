@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # BMC Console Kit
 
 BMC Console Kit provides time-limited graphical and host serial access to

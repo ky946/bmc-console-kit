@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 endpoint: https://127.0.0.1:18445/kvm/0
 backend: openbmc
 credentialsDirectory: credentials

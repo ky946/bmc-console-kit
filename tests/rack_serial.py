@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Qualify binary data mode against pySerial's independent RFC 2217 server."""
 
 import asyncio

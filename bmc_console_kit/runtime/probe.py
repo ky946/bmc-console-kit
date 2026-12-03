@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 """Read-only preflight through the same runtime used by a real viewer."""
 
 import asyncio

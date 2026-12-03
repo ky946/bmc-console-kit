@@ -1,3 +1,6 @@
+# Copyright (c) 2026 WISTRON, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
 operator:
   image: registry.example.org/consolekit/operator@sha256:REPLACE_DIGEST
   admission:

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 WISTRON, Inc.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /* Disposable x86 boot sector: COM1 countdown, interrupt and byte echo. */
 .code16
 .global _start

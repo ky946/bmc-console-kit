@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2026 WISTRON, Inc.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Validate your firmware without a physical node
 
 On a Linux workstation, boot your BMC firmware in a compatible emulator and
