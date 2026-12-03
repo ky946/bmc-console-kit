@@ -1,8 +1,8 @@
 # Console operations and recovery
 
-Use the CLI or Python client to manage console sessions, diagnose connection
-problems and recover target claims. This guide also covers backend plugins
-and mutual TLS between gateways.
+Use `consolekit-ctl` or the Python client to manage inventory sessions. Use
+preflight to check a backend and `diagnose` to inspect a Kubernetes session
+before deciding whether to recover its claim.
 
 ## Input and recovery guarantees
 
@@ -11,16 +11,14 @@ discards queued keystrokes on disconnect. If pending viewer input exceeds
 128 KiB, it closes the connection and discards the backlog. It retains
 held-key and pointer state until release writes complete and attempts any
 remaining releases before closing the upstream transport. A failed reset
-or ambiguous upstream close leaves the runtime unavailable for a new
-attach. Continue to qualify input effects on the actual BMC firmware.
+or an uncertain upstream close blocks a new viewer. Verify input behavior
+on the firmware you intend to deploy.
 
-The operator can release a matching Pod's claim after the runtime reports
-an allowlisted configuration failure from before it opened its listener.
-This covers missing backend registration, malformed runtime settings, and
-invalid TLS configuration. Backend constructors and import-time code must
-finish without starting an upstream session. The backend opens connections
-in its asynchronous `open()` method. After an ambiguous start or stop, the
-operator retains the claim for investigation.
+The operator can release the target after a known configuration failure
+that occurred before the runtime started listening. Examples include missing
+backend registration, invalid runtime settings, and invalid TLS settings.
+It keeps the claim if it cannot confirm whether the upstream session started
+or stopped. [Claim recovery steps](#recover-a-claim-when-cleanup-is-uncertain)
 
 ## CLI and Python client
 
@@ -32,7 +30,8 @@ sets the same-origin cookie for the same actor.
 ```sh
 origin=https://console.example.org
 identity_file=/path/to/restricted/identity
-consolekit-ctl open node-001 --idempotency-key example-open-request \
+request_key=$(openssl rand -hex 16)
+consolekit-ctl open node-001 --idempotency-key "$request_key" \
   --origin "$origin" --identity-file "$identity_file" --access ReadOnly
 ```
 
@@ -45,26 +44,30 @@ peer link, supply `--client-cert` and `--client-key` together.
 
 ```python
 from pathlib import Path
+from uuid import uuid4
+from webbrowser import open_new_tab
 
 from bmc_console_kit.client import ConsoleClient
 
+origin = "https://console.example.org"
 identity = Path("/path/to/restricted/identity").read_text().strip()
-with ConsoleClient("https://console.example.org", identity) as console:
-    session = console.open("node-001", "example-open-request", access="ReadOnly")
+with ConsoleClient(origin, identity) as console:
+    session = console.open("node-001", uuid4().hex, access="ReadOnly")
     name = session["name"]
     try:
         console.wait(name, "Ready")
         viewer = console.ticket(name)
-        # Deliver viewer["viewerURL"] to the signed-in browser while the session is open.
+        open_new_tab(origin + viewer["viewerURL"])
+        input("Press Enter to close the console. ")
     finally:
         console.request_close(name)
         console.wait(name, "Closed")
 ```
 
-Keep the session open while the browser uses the returned link. The example
-demonstrates the API lifecycle, including waiting for cleanup. Use the
-[deployment guide](deployment.md#exercise-the-ironic-api) for native Ironic
-enable, show, and disable.
+Before running the example, sign in to the site in your default browser as
+the same user whose credential is in the identity file. Press Enter after
+viewing the console to close the session and wait for cleanup. For native
+Ironic, use the OpenStack CLI. [Ironic console commands](deployment.md#exercise-the-ironic-api)
 
 ### Preflight and diagnose
 
@@ -93,11 +96,10 @@ consolekit-ctl preflight --config /path/to/runtime.local.json \
 ```
 
 Add `--probe` for a bounded read-only BMC attach from the intended network.
-Use an approved fixture or lab target with the existing console drained.
-The probe opens a BMC session, reads a Raw RFB rectangle, and verifies
-cleanup. It sends protocol and display requests without keyboard or pointer
-input. It exits successfully only when it receives a frame and the runtime
-confirms cleanup.
+Use a fixture or a BMC set aside for testing, and close any active test
+session first. A graphical probe requests one Raw RFB rectangle without
+sending keyboard or pointer input. Success requires a frame and confirmed
+cleanup. [Serial probe behavior](serial.md#diagnostics-and-verification)
 
 | Result | What to check |
 | --- | --- |
@@ -151,12 +153,11 @@ consolekit-ctl recover "$name" --uid "$session_uid" --evidence example-recovery 
   --kubeconfig "$kubeconfig" --context "$context" --namespace "$namespace"
 ```
 
-The tool checks the claim and attempt and refuses a present running or
-different Pod. Apply records the evidence and updates the claim only if
-its UID and resource version still match the observed object. The
-reconciler then performs the ordinary cleanup and releases the claim. Keep
-the command result with the incident and wait for `Closed` before reopening
-the target. The evidence entry on the claim is removed with the claim.
+The tool checks the claim and its runtime attempt. It refuses recovery
+if the Pod is still running or its identity differs. With `--apply`, it
+updates the claim only when its UID and resource version match. The operator
+then finishes cleanup and releases the claim. Wait for `Closed` before
+opening another session on the target.
 
 ## Adopt a backend
 
@@ -187,8 +188,8 @@ backend name and profile revision in the target binding and producer
 configuration. The example transport serves a plain RFB fixture in an
 isolated test environment. For actual BMC firmware use the firmware's
 TLS backend and the [hardware-free firmware guide](firmware-emulation.md).
-Record the checkout revision, runtime and plugin digests, profile, and the
-passing and unavailable qualification stages.
+Record the checkout revision, runtime and plugin digests, profile, and
+which checks ran successfully.
 
 ## Cross-site gateway security
 
@@ -213,32 +214,34 @@ browser --> site edge HTTPS proxy == mTLS ==> BMC Console Kit API / viewer
    key as `tls.key`, and the trusted edge issuing CA bundle as `ca.crt`
    in one Secret in the release namespace. Keep the edge client key on
    the edge. Create the workload Secret before deploying the chart.
-```sh
-kubectl -n "$namespace" create secret generic consolekit-gateway-tls-v1 \
-  --from-file=tls.crt="$tls_directory/tls.crt" \
-  --from-file=tls.key="$tls_directory/tls.key" \
-  --from-file=ca.crt="$tls_directory/ca.crt"
-```
 
-3. Set the following values. The allowlist checks DNS SANs on the
-   verified peer certificate.
+   ```sh
+   tls_directory=/path/to/gateway-tls
+   kubectl -n "$namespace" create secret generic consolekit-gateway-tls-v1 \
+     --from-file=tls.crt="$tls_directory/tls.crt" \
+     --from-file=tls.key="$tls_directory/tls.key" \
+     --from-file=ca.crt="$tls_directory/ca.crt"
+   ```
 
-```yaml
-general:
-  mtls:
-    enabled: true
-    secretName: consolekit-gateway-tls-v1
-    peerNames:
-      - edge.console.example.org
-```
+3. Set `secretName` to the Secret you created. Use the exact DNS SAN of
+   the edge certificate in `peerNames`.
+
+   ```yaml
+   general:
+     mtls:
+       enabled: true
+       secretName: consolekit-gateway-tls-v1
+       peerNames:
+         - edge.console.example.org
+   ```
 
 4. Configure the edge to present its client certificate and verify the
    private server names and CA. Forward the original browser Origin,
    cookies and WebSocket upgrade. Keep `gateway.json` set to the public
    HTTPS origin. The example suppresses edge request logs that could
    include ticket query strings. Use redacted logs for troubleshooting.
-   [NGINX configuration example](examples/cross-site-nginx.conf) ·
-   [NGINX upstream TLS](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ssl_verify) ·
+   [NGINX configuration example](examples/cross-site-nginx.conf),
+   [NGINX upstream TLS](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ssl_verify), and
    [WebSocket proxying](https://nginx.org/en/docs/http/websocket.html)
 
 Verify the deployment by opening and closing one session through the edge.

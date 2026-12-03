@@ -2,12 +2,11 @@
 
 ## Develop and test
 
-See the [development guide](docs/development.md) for tool versions and
-test commands. Run the unit checks before sending a change for review.
-For changes to Helm, the operator, or the Kubernetes API, also run the
-[chart and CRD checks](docs/development.md#check-the-charts).
-For console changes, exercise the matching fixture or emulator and include
-the backend, protocol, reproduction steps, and result in the change.
+Run `make test-unit` before submitting a change. For changes to Helm, the
+operator, or the Kubernetes API, also run the chart and CRD checks. For
+console changes, exercise the matching fixture or emulator and include the
+backend, protocol, reproduction steps, and expected behavior in the change.
+[Tool requirements and test commands](docs/development.md)
 
 For documentation changes, describe the prerequisites, commands and expected
 behavior so another developer can repeat the check. Keep dated run reports,

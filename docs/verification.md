@@ -1,8 +1,8 @@
 # Validate graphical consoles
 
-Use a disposable target with a known screen and an input observer. Run
-`make test-unit` from the repository root. Use the checks below for the
-interfaces your deployment exposes.
+Run `make test-unit` from the repository root, then follow the checks for
+the console paths you deploy. Use a test target with a known screen and
+a way to observe what input reaches the host.
 
 ## Browser and firmware
 
@@ -10,23 +10,23 @@ interfaces your deployment exposes.
    stock noVNC viewer. Check the first framebuffer against the fixture and
    send the test string once. Reconnect and check the target's text for
    missing or repeated input.
-2. Open a read-only session. Confirm the screen updates while keyboard and
-   pointer input leave the target unchanged.
-3. Run the [OpenBMC reference test](firmware.md#required-openbmc-reference-test)
-   to exercise TLS trust, Redfish login, KVM and logout against firmware.
-   For another firmware build, follow the [firmware profile procedure](firmware.md#other-firmware).
-   Check pre-OS display, input and disconnect on the intended hardware
-   whenever those behaviors depend on the host's video or input devices.
+2. Run the OpenBMC reference test for TLS trust, Redfish login, KVM, read-only
+   keyboard enforcement, and logout. Use the firmware profile procedure to
+   run the same checks against a different image. [Reference test](firmware.md#required-openbmc-reference-test)
+   and [other firmware](firmware.md#other-firmware)
+3. On the intended hardware, verify video before the OS boots, keyboard and
+   pointer input in a writable session, and cleanup after close. Open a
+   read-only session and confirm that video still updates while input leaves
+   the target unchanged.
 
 ## Kubernetes and Ironic
 
-Install the charts on a disposable cluster. Follow the
-[installation checks](deployment.md#verify-the-installation) to verify
-admission, target ownership, the proxy route and cleanup. Test both
-`External` and `Managed` modes if you offer both. Use a viewer URL issued by
-Ironic or the deployment's Horizon panel and open it through the configured
-ingress. Check a visible screen change through the original browser socket
-before and after a proxy rollout.
+Install the charts on a disposable cluster and verify admission, target
+ownership, the proxy route, and cleanup. For Ironic, open a viewer URL
+issued by Ironic or the Horizon panel through your configured ingress. Test
+each proxy mode you offer. During a rollout expected to preserve live
+connections, verify that input still reaches the target through the original
+browser connection. [Installation checks](deployment.md#verify-the-installation)
 
 ## Ironic expiry compatibility
 
@@ -38,7 +38,7 @@ to close and Ironic to report the console disabled. Enable the console again
 and verify a fresh session UID and a working viewer. Confirm the retired
 URL cannot attach to the replacement. If the conductor leaves the console
 enabled, explicitly disable it before enabling it again.
-[Ironic console commands](deployment.md#exercise-the-ironic-api) ·
+[Ironic console commands](deployment.md#exercise-the-ironic-api) and
 [Upstream stopped-container change](https://github.com/openstack/ironic/commit/a106aaafa0cf179969a0b98f303680bd3d50badd)
 
 ## Load and backend adoption
@@ -46,9 +46,9 @@ enabled, explicitly disable it before enabling it again.
 Run `make test-load` to exercise concurrent loopback RFB streams, reconnects,
 keyboard pacing and the viewer limit. Confirm that frames remain ordered,
 a connection over the limit is refused and the freed slot can be reused.
-Compare revisions with the same fixture, dependency versions and CPU allocation.
-Check the exact input on the target firmware when choosing a
-[key interval](profiles/README.md#keyboard-pacing).
+Compare revisions with the same fixture, dependency versions, and CPU
+allocation. Verify the exact input on the target firmware when choosing a
+key interval. [Keyboard pacing](profiles/README.md#keyboard-pacing)
 
 Run `make test-backend` to install the example backend in a fresh environment
 and check plugin discovery, input and cleanup. [Backend adoption](operator-guide.md#adopt-a-backend)
@@ -62,5 +62,5 @@ and check plugin discovery, input and cleanup. [Backend adoption](operator-guide
 | Run the operator reconciliation tests with `(cd operator && go test ./...)`. Inspect claim and runtime identities via the operator CLI if cleanup stalls during a deployment check. | The operator identifies an owned terminal Pod even when the session lacks its recorded runtime UID. The target stays claimed until cleanup is confirmed. |
 | Exercise an ingress or gateway rollback while an independent native session remains open. | Input sent over the original socket still reaches the fixture. After closing the session, the target is available for a new claim. |
 
-[Claim diagnosis and recovery](operator-guide.md#recover-a-claim-when-cleanup-is-uncertain) ·
+[Claim diagnosis and recovery](operator-guide.md#recover-a-claim-when-cleanup-is-uncertain) and
 [Upgrade and rollback](deployment.md#upgrade-and-rollback)

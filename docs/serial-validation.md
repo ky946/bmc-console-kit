@@ -1,19 +1,37 @@
 # Validate host serial consoles
 
-Use a disposable guest or a loopback fixture with a known byte sequence.
-Follow the [transport setup](serial.md#repeat-the-hardware-free-transport-tests)
-for QEMU, the OpenBMC emulator login and the SOL simulator prerequisites.
+Run these checks from the repository root after installing the development
+tools. Use a disposable guest or a loopback fixture with a known byte
+sequence. [Development setup](development.md)
 
 ## Transport checks
 
-| Path | Run from the repository root | What to verify |
+| Path | Command | Additional tools |
 | --- | --- | --- |
-| Host UART | `make test-serial` | A read-only observer leaves the boot countdown running. A writer interrupts it, receives the recovery prompt, disconnects and reattaches. |
-| OpenBMC firmware | `make test-firmware-serial FIRMWARE_CREDENTIALS=/path/to/emulator-credentials` | The pinned Romulus guest authenticates the console account and carries bytes over the host UART. Verify expiry and cleanup. Keep the management console on its separate UART. |
-| IPMI SOL | `make test-serial-sol` | The encrypted simulator session transfers control bytes, refuses a competing attachment and can reopen after cleanup. Match the cipher suite separately on the target. |
-| Rack serial server | `make test-serial-rack` | The independent RFC 2217 server exchanges all byte values and permits reconnect. |
-| Out-of-tree backend | `make test-backend` | Install the example wheel in its own environment and exercise the registered transport with the guest. |
-| Tenant-scoped NICo SSH | `uv run --locked --all-extras pytest -q tests/test_serial.py tests/test_gateway_mtls.py -k nico` | The emulated tenant endpoint checks the instance and SSH identity. Change the allocation or withdraw the grant and verify that the active connection closes and the old ticket is refused. |
+| Host UART | `make test-serial` | Linux, GNU binutils, QEMU x86, socat |
+| OpenBMC firmware | `make test-firmware-serial FIRMWARE_CREDENTIALS=/path/to/emulator-credentials` | QEMU ARM and x86, GNU binutils, curl |
+| IPMI SOL | `make test-serial-sol` | OpenIPMI `ipmi_sim`, ipmitool, a POSIX pseudo-terminal |
+| Rack serial server | `make test-serial-rack` | uv installs pySerial for the independent test server |
+| Out-of-tree backend | `make test-backend` | Python 3.12 and the host UART test tools |
+| Tenant-scoped NICo SSH | `uv run --locked --all-extras pytest -q tests/test_serial.py tests/test_gateway_mtls.py -k nico` | Local SSH and gateway fixtures |
+
+- **Host UART and backend wheel.** A read-only observer leaves the boot
+  countdown running. A writer interrupts it, receives the recovery prompt,
+  detaches, and can reconnect. The backend test also installs the example
+  wheel in its own environment and discovers its entry point.
+- **OpenBMC.** The runner boots a copy of the pinned Romulus firmware. Use
+  QEMU ARM and x86 10.0.13 for the reference commands. Supply `username`
+  and `password` files containing the emulator login with no trailing
+  newline. The runner uses the management UART to provision a temporary SSH
+  key and verify the guest host key. A separate host UART carries console
+  bytes. Verify output, input, read-only observation, expiry, and cleanup.
+- **IPMI SOL and RFC 2217.** The encrypted SOL simulator transfers control
+  bytes, refuses a competing attachment, and can reopen after cleanup.
+  Verify the cipher suite on a physical target separately. The independent
+  RFC 2217 server exchanges all 256 byte values and permits reconnect.
+- **NICo SSH.** The tenant fixture checks the instance and SSH identity.
+  Reassign the target or withdraw the grant and check that the active
+  connection closes and the old ticket is refused.
 
 ## Gateway and native access
 
@@ -28,6 +46,12 @@ for QEMU, the OpenBMC emulator login and the SOL simulator prerequisites.
 - For a portal that spans two sites, exercise API and viewer connections,
   certificate rotation and grant withdrawal through the
   [cross-site procedure](cross-site-access.md#verify-a-cross-site-deployment).
+  Run `uv run --locked --all-extras python -m tests.site_console --help`
+  for the installed-path smoke test. It takes the API and viewer origins,
+  the edge certificate and key, a CA, a site-issued identity file, and two
+  disposable targets. Use an RFB fixture and a UART fixture that emits
+  `UART ready`. Confirm both modes can attach, reconnect with fresh tickets,
+  and close using the same portal login.
 
 ## Performance
 
@@ -40,10 +64,10 @@ make test-serial-load
 uv run --locked --all-extras pytest -qs tests/test_gateway_mtls.py -k 'echo_latency or (installed_serial_cli and mixed)'
 ```
 
-The first check measures input echo, ordered output, slow-observer eviction
-and cleanup. The second exercises the gateway over mTLS and the installed
-CLI under simultaneous keyboard input and host output. Compare input p95
-alongside throughput so a bulk-transfer improvement cannot hide slower typing.
+The first command measures input echo, ordered output, slow-observer eviction,
+and cleanup with one writer and eight concurrent runtimes. The second measures
+the mTLS gateway and installed CLI under simultaneous keyboard input and host
+output. Compare the 95th percentile of input latency along with throughput.
 
 ### Rack serial receive performance
 

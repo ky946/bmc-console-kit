@@ -1,11 +1,11 @@
 # Deploy BMC Console Kit on Kubernetes
 
-Use Kubernetes 1.32 or newer, a CNI that enforces NetworkPolicy, Helm 3.16.4 or a compatible newer Helm 3 client,
-a kubectl version compatible with the cluster, and an administrative
-context for the intended cluster. Start
-with a disposable namespace and one approved BMC or controlled emulator.
-The [local Compose quickstart](firmware.md#fixture-smoke-test) is also
-available for developers who only need the browser and runtime.
+Use Kubernetes 1.32 or newer, a network plugin that enforces NetworkPolicy,
+Helm 3.16.4 or a compatible newer Helm 3 client, and a compatible `kubectl`.
+Use an administrative context for the intended cluster. For the first install,
+choose a disposable namespace and one BMC or emulator set aside for testing.
+To try the browser and runtime on a workstation, use the Compose fixture.
+[Local quickstart](firmware.md#fixture-smoke-test)
 
 ## Prepare the namespace and values
 
@@ -17,12 +17,10 @@ Choose an entry point and copy its example into an ignored local file.
 | Inventory host serial | [Serial Helm values](examples/serial-values.yaml) and [serial gateway config](examples/serial-gateway.json) | An authorized allocation, a current grant and credentials for the selected serial transport. [Serial setup](serial.md#inventory-and-site-policy) |
 | Native Ironic | [Ironic Helm values](examples/ironic-values.yaml) and [conductor config](examples/ironic.json) | A conductor and an upstream ironic-novncproxy route, an approved node with Redfish driver data, and a trusted BMC certificate. |
 
-Set `namespace` to the namespace for the workload release. For an
-inventory-only installation, use a dedicated namespace. The Ironic integration
-uses the conductor's namespace and its existing ServiceAccount. Keep all
-BMC Console Kit entry points for a physical BMC in the same namespace so they
-share the target claim. Confirm the kube context before running any install
-commands.
+Set `namespace` to the namespace for the workload release and confirm the
+current Kubernetes context. Keep all entry points for a physical BMC in that
+same namespace so they share one target claim. An Ironic conductor can remain
+in its own namespace and use its existing ServiceAccount.
 
 ```sh
 namespace=consolekit
@@ -33,16 +31,13 @@ kubectl get namespace "$namespace" >/dev/null || kubectl create namespace "$name
 1. [Build the images](development.md#build-images). Set `operator.image`,
    each `site.backends.<name>.image`, and `general.image` when enabled to
    the corresponding registry digest. Ensure the cluster can pull them.
-2. Replace the example BMC address, source identity, target identity,
-   profile, duration and peer selectors with reviewed site values. The
-   `proxyPeers` selector must match the Pod that dials the session's RFB
-   Service. For a proxy in another namespace, specify its
-   `namespaceSelector` and `podSelector` in the same peer. Reuse one
-   canonical `targetRef` for aliases of the same BMC. If the BMC emulator
-   runs in a Pod, set the binding's `endpointPeer.podSelector` to select
-   that Pod for runtime egress. Include a `namespaceSelector` in the
-   same peer for a target in another namespace. Keep the endpoint address
-   and port in the binding.
+2. Set the binding's source, target, backend profile, and maximum duration.
+   Reuse the same `targetRef` for aliases of the same BMC. Set `proxyPeers`
+   to match the proxy or gateway Pod that connects to the session Service.
+   If the BMC endpoint runs in a Pod, use `endpointPeer.podSelector` to
+   allow runtime egress to it. For either peer in another namespace, put
+   `namespaceSelector` and `podSelector` on the same peer entry. Keep the
+   endpoint address and port in the binding.
 3. Issue a serving certificate with the DNS SAN
    `consolekit-admission.<namespace>.svc`. Set `operator.admission.tlsSecretName`
    and the base64-encoded issuing CA bundle in `operator.admission.caBundle`.
@@ -69,9 +64,9 @@ and credentials outside the checkout.
 
 Install the CRD release once per cluster. Install one workload release per
 namespace. Use the edited values file from the previous step.
-The workload webhook uses `matchConditions`. Helm 3.11.2 installed the
-chart on the test cluster but failed to patch this field when adding a
-second producer. Helm 3.16.4 completed the same upgrade and rollback.
+The workload webhook uses `matchConditions`. Some older Helm 3 versions
+fail to patch that field when adding a producer. Use the Helm version
+specified above for upgrades and rollbacks.
 
 ```sh
 values=site.local.yaml
@@ -164,14 +159,15 @@ identity.
 ### Exercise the API
 
 Use the example `node-001` target or substitute the approved test target.
-Provide an `Authorization: Bearer …` header in a protected file from the
-site login component. Keep the idempotency key for retries of the same
-open request. A subsequent independent console request should use a new key.
+Put one `Authorization: Bearer <credential>` header in a protected file.
+Use a credential issued by the site login component. Reuse the idempotency
+key when retrying the same open request and generate a new key for each
+independent request.
 
 ```sh
 origin=https://console.example.org
 identity_header=/path/to/restricted/identity-header
-request_key="console-smoke-$(date +%s)"
+request_key="console-smoke-$(openssl rand -hex 16)"
 
 # Requires jq to read the returned Kubernetes session name.
 session=$(
@@ -184,10 +180,11 @@ curl --fail --silent --show-error --header @"$identity_header" \
   "$origin/v1/sessions/$session"
 ```
 
-Open returns HTTP 202. Poll the status endpoint until `phase` is `Ready`,
-then request the viewer link. Open `origin + viewerURL` in a browser with
-the matching same-origin login cookie. Attach tickets expire within 45
-seconds and may expire earlier with the identity or session.
+The open request returns HTTP 202. Poll the status endpoint until `phase`
+is `Ready`, then request a viewer link. Append the returned `viewerURL`
+path to `origin` and open it in the browser signed in as the same user.
+Attach tickets expire within 45 seconds, or sooner if the credential or
+session expires.
 
 ```sh
 curl --fail --silent --show-error --header @"$identity_header" \
@@ -222,10 +219,12 @@ curl --fail --silent --show-error --header @"$identity_header" \
    Ironic node UUID and each value mirrors its reviewed binding. Add a
    `caDirectory` in the conductor containing `ca.crt` for that BMC. Ironic
    provides the username and password from Redfish driver information.
-3. Match `ironic.serviceAccountName` and `site.entryPoints.ironic.serviceAccount`
-   to the conductor's existing ServiceAccount. The chart grants the lifecycle
-   permissions in the release namespace. Install the chart before switching
-   the provider.
+3. Set `ironic.serviceAccountName` and `site.entryPoints.ironic.serviceAccount`
+   to the conductor's existing ServiceAccount. If it runs outside the release
+   namespace, set `ironic.serviceAccountNamespace` and
+   `site.entryPoints.ironic.serviceAccountNamespace` to the conductor's
+   namespace. The chart grants permissions in the release namespace. Install
+   it before switching the provider.
 4. Verify the test node uses the `redfish-graphical` console interface, set
    the conductor config below, and roll out the conductor through the site's
    usual deployment mechanism. Keep the previous provider value and image
@@ -283,27 +282,31 @@ stock noVNC web assets. Put the assets at the path configured for the Ironic
 proxy, which defaults to `/usr/share/novnc`. Verify that the configured
 listener serves the viewer page before testing a console URL issued by Ironic.
 
-The upstream proxy can log the full WebSocket request path at INFO. To suppress these
-records, append `ironic.console.websocketproxy=WARNING` to
-the proxy's effective oslo `[DEFAULT] default_log_levels`. Preserve the site's other logger settings. If a logging config file
-overrides oslo defaults, set the equivalent logger level there. Apply this
-to both external and managed proxies. Omit query strings from ingress access
-logs or disable access logging on the console route. Verify with a disposable
-native link, exercise a valid and a retired attach, and check each log layer
-for the exact test token without printing it.
+At INFO level, the upstream proxy can log the WebSocket URL and its token.
+For both proxy modes, append `ironic.console.websocketproxy=WARNING` to
+`[DEFAULT] default_log_levels`, or set the logger level in the site's logging
+configuration. Preserve the other logger settings. Omit query strings from
+ingress access logs or disable access logging on the console route. Test a
+valid attach and a retired link. Check each log layer for the test token
+without printing it.
 
 When rotating the managed configuration, watch the CR's `status.observedGeneration`
 and `status.ready`. The new generation reaches `ProxyListenerReady` once the
 Deployment controller has observed its current spec and its sole replica is
 updated and available. An old pod may continue to serve during the rollout.
 
-To rehearse failure and recovery, use a disposable managed proxy with a working
-test configuration. Set `replacement` to a fresh Secret name in that namespace.
+To verify recovery from a missing Secret, start with a working managed proxy
+in a disposable namespace. Set `proxy` to the resource name and `replacement`
+to an unused Secret name in that namespace.
 
 ```sh
+proxy=ironic-novnc
+replacement=consolekit-proxy-replacement
 kubectl -n "$namespace" patch ironicconsoleproxy "$proxy" --type merge \
   -p "{\"spec\":{\"configSecretName\":\"$replacement\"}}"
-kubectl -n "$namespace" get ironicconsoleproxy "$proxy" -w
+kubectl -n "$namespace" wait "ironicconsoleproxy/$proxy" \
+  --for=jsonpath='{.status.reason}'=WaitingForProxy --timeout=3m
+kubectl -n "$namespace" get ironicconsoleproxy "$proxy"
 ```
 
 Check that `status.observedGeneration` equals `metadata.generation` and the
@@ -323,22 +326,22 @@ and viewer steps below.
 
 ### Exercise the Ironic API
 
-Use authenticated Ironic CLI credentials and a dedicated test node. Enable
-the console and poll show until it reports an enabled console with a viewer
-URL.
+Use the OpenStack CLI with `python-ironicclient`, credentials authorized to
+manage the console, and a dedicated test node. Enable the console and repeat
+`openstack baremetal node console show` until it returns a viewer URL.
 
 ```sh
 node=00000000-0000-4000-8000-000000000001
-baremetal node console enable "$node"
-baremetal node console show "$node"
+openstack baremetal node console enable "$node"
+openstack baremetal node console show "$node"
 ```
 
 Open that URL using the normal operator network. After verifying the
 picture and input mode, disable and poll for confirmation.
 
 ```sh
-baremetal node console disable "$node"
-baremetal node console show "$node"
+openstack baremetal node console disable "$node"
+openstack baremetal node console show "$node"
 ```
 
 Check that the stream disconnects and the matching ConsoleSession reaches
@@ -385,11 +388,9 @@ and [claim recovery](operator-guide.md#recover-a-claim-when-cleanup-is-uncertain
 ## Upgrade and rollback
 
 Keep the native viewer route independent of Services removed by a general
-gateway rollback. Removing a referenced Service can trigger an ingress reload that
-interrupts other WebSockets when the worker shuts down. Keep the native
-route on a stable Service throughout the rollout.
-Exercise a live keystroke on each side of the change. A healthy runtime UID
-alone cannot establish that the original browser socket survived.
+gateway rollback. Removing a referenced Service can cause an ingress reload
+and interrupt unrelated WebSockets. Before and after the change, send a
+keystroke through the same native viewer to check that its connection survived.
 
 1. Record the active workload revision, reviewed values, conductor provider
    and proxy route. Close affected sessions through their originating path

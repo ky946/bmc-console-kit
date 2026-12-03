@@ -3,7 +3,8 @@
 Run the examples from the repository root. The development environment uses
 Python 3.12 to match the container images, [uv](https://docs.astral.sh/uv/),
 Go 1.26.11 or newer, and Make. `uv sync` creates a project-local `.venv` and
-installs both Kubernetes extras and the development dependencies from `uv.lock`.
+installs the optional Kubernetes and gateway dependencies along with the
+development tools from `uv.lock`.
 
 ```sh
 uv sync --locked --python 3.12 --all-extras
@@ -14,13 +15,11 @@ make test-unit
 module. Once the dependencies are installed, the suite runs locally using
 fake API clients and controlled protocol fixtures.
 
-The `bmc-console-kit` distribution builds a `bmc_console_kit-*.whl` wheel
-and provides the `bmc_console_kit` Python package. For an existing
-installation, replace the previous `consolekit` distribution in the
-environment before installing the new wheel. Update Python imports and
-the optional Nova adapter's dotted `compute_driver` path. The installed
-CLI commands, Kubernetes API group, and versioned plugin groups retain
-their existing `consolekit` identifiers.
+Run `uv build --wheel` to build `dist/bmc_console_kit-*.whl`. Install the
+`bmc-console-kit` distribution and import `bmc_console_kit` in Python.
+The [extension interfaces](../contracts/README.md) describe the plugin
+entry points, and the [native serial guide](serial.md#enable-native-openstack-serial-consoles)
+documents the Nova adapter's `compute_driver` path.
 
 To run the Python suite on 3.11, 3.12 and 3.13, use an isolated environment
 for each interpreter.
@@ -39,7 +38,8 @@ done
 | General API, access tickets or browser routes | [Gateway](../bmc_console_kit/gateway/app.py) and [identity and ticket format](../bmc_console_kit/gateway/auth.py) | `uv run --locked --all-extras pytest -q tests/test_gateway.py tests/test_gateway_mtls.py tests/test_auth.py` |
 | Target claims, credentials, proxy or admission | [Operator](../operator/) and [CRD schemas](../chart/bmc-console-kit-crds/crds/) | `(cd operator && go test ./...)` |
 | RFB input, deadlines or backend transport | [Runtime](../bmc_console_kit/runtime/) and [backends](../bmc_console_kit/backends/) | `uv run --locked --all-extras pytest -q tests/test_rfb.py tests/test_runtime.py tests/test_backends.py` |
-| Serial preflight, UART fan-out or rack decoder | [Read-only probe](../bmc_console_kit/runtime/probe.py), [serial runtime](../bmc_console_kit/runtime/serial.py) and [RFC 2217 adapter](../bmc_console_kit/backends/rfc2217.py) | `uv run --locked --all-extras pytest -q tests/test_serial.py tests/test_operator_tools.py` and `make test-serial-rack test-rfc2217-load`. The runtime tests also compare the published JSON Schema with accepted transport and history settings. |
+| Serial preflight or runtime | [Read-only probe](../bmc_console_kit/runtime/probe.py) and [serial runtime](../bmc_console_kit/runtime/serial.py) | `uv run --locked --all-extras pytest -q tests/test_serial.py tests/test_operator_tools.py` |
+| Rack serial server | [RFC 2217 adapter](../bmc_console_kit/backends/rfc2217.py) | `make test-serial-rack test-rfc2217-load` |
 | New backend plugin or platform adapter | [Extension interfaces](../contracts/README.md) and [site profiles](profiles/README.md) | Run the relevant focused tests, then exercise the plugin or adapter through the corresponding fixture or emulator. |
 
 ## Build images
@@ -81,24 +81,27 @@ installed in the existing conductor image.
 | [Chart lint and render](#check-the-charts) | Helm 3 | Render the general graphical, native Ironic and inventory serial example values, plus the CRDs. For a live upgrade, use the [deployment prerequisites](deployment.md#deploy-bmc-console-kit-on-kubernetes). |
 | [CRD API integration](#test-the-crds) | Go and Kubernetes envtest binaries | The API server installs both CRDs, accepts valid resources and status updates, and enforces the lifecycle rules. |
 | [Kubernetes install and smoke tests](deployment.md#verify-the-installation) | Disposable Kubernetes cluster with NetworkPolicy support, an approved target and either the general HTTPS route or an Ironic conductor | The webhook admits the configured producer, sessions reach `Ready`, an unrelated Pod cannot reach RFB directly, the browser can attach, and close reaches `Closed`. |
-| [OpenBMC reference firmware](firmware.md#required-openbmc-reference-test) | CPU Linux machine with QEMU and the pinned firmware | Required firmware qualification for trusted TLS, authenticated video, input, reconnect, read-only mode, and cleanup. |
+| [OpenBMC reference firmware](firmware.md#required-openbmc-reference-test) | Linux machine with QEMU and the pinned firmware | Verify trusted TLS, authenticated video, input, reconnect, read-only mode, and cleanup. |
 | [Supplied firmware in emulation](firmware-emulation.md) | A compatible emulator, bootable BMC image, test login, and controlled host screen | Reach the firmware's own KVM endpoint and verify video, exact input, reconnect, read-only mode, and cleanup without a physical node. |
-| Site hardware qualification | The intended BMC model, firmware and browser route | Validate display, keyboard, pointer, long connections, reconnect, and recovery on the exact deployment profile. |
+| Physical hardware validation | The intended BMC model, firmware and browser route | Check display, keyboard, pointer, long connections, reconnect, and recovery on the hardware and firmware you intend to deploy. |
 
 Use the [graphical validation guide](verification.md) for browser, firmware
 and native proxy checks.
 
 ### Zuul jobs
 
-The `check` and `gate` pipelines define unit, lint, wheel, Helm and CRD checks.
-The transport job is non-voting in `check`. The `periodic` pipeline includes
-transport and OpenBMC firmware tests. The firmware job is also available in
-`experimental`. Jobs use Ubuntu 24.04 workers and disposable fixtures.
-[Pipeline configuration](../zuul.d/project.yaml) · [Job definitions](../zuul.d/jobs.yaml)
+The `check` and `gate` pipelines run unit tests, lint, wheel builds, Helm
+rendering, and CRD checks on Ubuntu 24.04. The transport job is non-voting in
+`check`. The `periodic` pipeline runs transport and OpenBMC firmware tests.
+The firmware job also runs on demand in `experimental`.
+[Pipeline configuration](../zuul.d/project.yaml) and [job definitions](../zuul.d/jobs.yaml)
 
 ### Coverage reports
 
-Open `artifacts/coverage/python/index.html` or `artifacts/coverage/operator.html` to find untested lines. Set `COVERAGE_DIR` to choose another output directory. The reports measure the Python and Go unit suites. Run the envtest, firmware, browser and load checks separately to qualify those interfaces. See the [serial benchmarks](serial-validation.md#performance) for command lines and metrics.
+Run `make test-coverage` and open `artifacts/coverage/python/index.html` or
+`artifacts/coverage/operator.html`. Set `COVERAGE_DIR` to save reports
+elsewhere. The reports cover the unit suites. Use the verification matrix
+above for envtest, firmware, browser, and load checks.
 
 ## Check the charts
 
@@ -142,7 +145,6 @@ to verify the webhook, reconciler, network policy, and browser route together.
 
 ## Serial development
 
-Run the [serial tests](serial.md#repeat-the-hardware-free-transport-tests) for
-the QEMU guest, OpenBMC, IPMI SOL and both site viewer paths. The
-[serial validation guide](serial-validation.md) lists the command and expected
-behavior for each transport and the checks to run on a deployment.
+The serial validation guide lists the command, environment, and expected
+behavior for each transport. It also covers native proxy and cross-site
+gateway checks. [Serial validation guide](serial-validation.md)

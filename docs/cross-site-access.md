@@ -1,20 +1,11 @@
 # Console access across sites
 
-The terminal CLI, inventory gateway and native OpenStack proxies provide
-access to host serial consoles. The inventory gateway can also serve graphical
-consoles through a site portal.
-
-| Access path | What the project provides |
-| --- | --- |
-| Inventory CLI or portal | A serial WebSocket, an interactive terminal, read-only observers, writer handoff and optional bounded in-memory history. [Inventory configuration](serial.md#inventory-and-site-policy) |
-| Native OpenStack | An Ironic serial interface and an optional Nova compute adapter for the existing Nova serial proxy. [OpenStack integration](serial.md) |
-| Serial backend | OpenBMC SSH and WebSocket, IPMI SOL, TCP, RFC 2217 and tenant-scoped NICo SSH. [Transport tests](serial-validation.md#transport-checks) |
-| Cross-site access | Mutual TLS between gateways and a short-lived identity credential from the site's login service. [TLS configuration and rotation](operator-guide.md#cross-site-gateway-security) |
-
-The hardware-free tests exercise the host UART with emulated OpenBMC firmware.
-Physical firmware compatibility and inter-site routing require checks on the
-deployment. [Serial tests](serial.md#repeat-the-hardware-free-transport-tests) ·
-[Graphical and operator checks](verification.md)
+An existing portal can open graphical or host serial consoles in another
+site. The edge and destination gateway authenticate each other with mutual
+TLS (mTLS). The destination gateway uses the portal's signed credential to
+authorize the user and target. Native OpenStack consoles use the cloud's
+existing identity and proxy flow. [Gateway TLS setup](operator-guide.md#cross-site-gateway-security)
+and [native console setup](serial.md#enable-native-openstack-serial-consoles)
 
 ## Encrypted cross-environment access and single sign-on
 
@@ -26,10 +17,10 @@ its console token. A BMC Console Kit runtime behind that proxy needs no Keycloak
 client registration. [Keystone federation](https://docs.openstack.org/keystone/2026.1/admin/federation/configure_federation.html)
 and [Nova remote console access](https://docs.openstack.org/nova/latest/admin/remote-console-access.html).
 
-A portal or CLI that calls the BMC Console Kit API directly uses the existing
-site identity credential described below. The destination checks the subject, inventory target and access mode. Serial
-sessions also require the current allocation and an unexpired grant. The site's PKI authenticates the gateways
-and protects the inter-site connection for both serial and graphical traffic.
+A portal or CLI calling the inventory API sends a short-lived site
+credential. The destination checks the subject, inventory target, and
+requested access mode. Serial sessions also require the current allocation
+and an unexpired grant.
 
 ```text
                             Existing Keycloak / OIDC provider
@@ -50,20 +41,20 @@ Browser -- HTTPS/WSS --> Site A portal / OIDC-aware edge
                               +-- private site route --> local serial endpoint
 ```
 
-### What the user sees through a portal calling BMC Console Kit
+### Open and reconnect through a portal
 
 | Action | Portal behavior |
 | --- | --- |
 | Sign in to the portal | The portal uses its existing login and MFA policy. For example, a valid Keycloak SSO session can satisfy this step automatically. |
-| Click **Enable console** | The portal derives a short-lived signed credential from the authenticated session and calls the destination API over mTLS. The destination verifies the credential and the subject's access to the target and requested mode. For serial sessions it also checks the allocation grant. An authorized user with a valid login normally sees no prompt. A denied permission is reported as access denied. |
-| Click **Open console** | The portal obtains a short-lived attach ticket for that user, session UID, and access mode. The viewer presents it through the same-origin portal. The destination checks the current identity and ticket again on WebSocket upgrade. Sharing the viewer link alone grants no access. |
+| Click **Enable console** | The portal signs a credential for the authenticated user and calls the destination API over mTLS. The destination checks the user's permissions before opening the console. |
+| Click **Open console** | The portal obtains a short-lived ticket tied to the user, session UID, and access mode. The destination verifies the ticket and user identity when the browser opens the WebSocket. |
 | Reconnect | While the console session and authorization remain valid, the portal obtains a fresh ticket using the existing login. The site's identity provider prompts when interactive login or stronger MFA is required by policy. |
 | See a host login prompt | This prompt comes from the target OS over the serial or graphical console. The user signs in to the OS according to that host's own policy. |
 
-The mTLS handshake runs between the Site A edge and Site B gateway. Their
-service certificates are provisioned by the operators. Users do not need to
-install a personal client certificate for this hop. A certificate failure
-blocks the connection even for a signed-in user.
+Site operators issue the edge client certificate and the gateway server
+certificate. The edge presents the client certificate on the connection to
+the destination. A certificate failure blocks the connection even for a
+signed-in user.
 [Keycloak SSO and step-up authentication](https://www.keycloak.org/docs/latest/server_admin/)
 
 **User identity for the BMC Console Kit API.** The trusted site login component
@@ -99,19 +90,18 @@ Qualify the site's SSH credential delegation mechanism before offering browser
 access. Preserve the private key on the client for the native SSH workflow.
 [NICo SSH Console access](https://docs.nvidia.com/infra-controller/documentation/configuration-day-1/ssh-console-setup-and-access)
 
-**Expiry and revocation.** Cap a live stream at the earlier of the user
-credential and console session deadlines. The gateway rechecks the inventory
-binding, subject and access mode during the stream. Serial checks also cover
-the allocation and grant revision. For prompt logout or administrative
-revocation, the portal or platform adapter must relay a verified grant withdrawal or close
-the affected session. Document and measure the maximum enforcement delay,
-including the credential-expiry bound if the notification is lost. Fail closed
-when a configured serial grant expires.
+**Expiry and revocation.** The gateway checks the user credential, session
+deadline, inventory binding, and access mode throughout the stream. For
+serial access, it also checks grant expiry, allocation, and revision. When
+a user signs out or an
+administrator revokes access, the portal or adapter needs to withdraw the
+grant or close the session. Measure the delay in the deployed system and
+check what happens when a revocation update fails to arrive.
 
 ### Verify a cross-site deployment
 
 1. Use separate edge and destination namespaces, distinct gateway certificates,
-   a portal using its existing login, and a disposable serial target.
+   a portal using its existing login, and disposable graphical and serial targets.
    Configure the portal to issue the destination's site-signed credential.
    Exercise the native Horizon/Nova flow separately using the cloud's
    configured Keystone login. Record the portal and certificate issuer used.

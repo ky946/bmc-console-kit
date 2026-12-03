@@ -296,10 +296,10 @@ def test_cluster_cli_uses_selected_context_and_requires_explicit_apply(
     sessions = Mock(return_value=awaiting_cleanup)
     monkeypatch.setattr("kubernetes.config.new_client_from_config", connect)
     monkeypatch.setattr("bmc_console_kit.core.kube.Sessions", sessions)
-    options = ["--kubeconfig", "fixture.yaml", "--context", "lab", "--namespace", "test"]
+    options = ["--kubeconfig", "fixture.yaml", "--context", "fixture", "--namespace", "test"]
     cli.main(["diagnose", NAME, *options])
     assert json.loads(capsys.readouterr().out)["claim"]["holder"] == "session-uid"
-    connect.assert_called_once_with(config_file="fixture.yaml", context="lab")
+    connect.assert_called_once_with(config_file="fixture.yaml", context="fixture")
     sessions.assert_called_once_with("test", api)
     recovery = ["recover", NAME, "--uid", "session-uid", "--evidence", "example-recovery", *options]
     cli.main(recovery)

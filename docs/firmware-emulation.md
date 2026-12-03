@@ -1,10 +1,10 @@
 # Validate your firmware without a physical node
 
-You can run BMC Console Kit against your own BMC firmware on a Linux workstation.
-Boot the firmware in a compatible emulator and connect its host-facing
-console path to a controlled screen. The firmware serves its own HTTPS,
-Redfish, and KVM endpoints. BMC Console Kit's local harness connects to those
-endpoints and checks what arrives at the screen and input observer.
+On a Linux workstation, boot your BMC firmware in a compatible emulator and
+connect its host-facing console to a test screen. The firmware serves its
+own TLS, Redfish, and KVM endpoints. The BMC Console Kit test connects to
+those endpoints and checks both the returned video and the input received
+by the screen fixture.
 
 ```text
 Linux workstation                          Emulated BMC
@@ -61,7 +61,7 @@ configuration. These commands copy a raw image and fill any erased tail
 with `0xff`. Use this padding only if the image manifest confirms that
 the artifact begins at flash offset zero and omits only the erased tail.
 
-```sh
+```bash
 image=/absolute/path/to/bletchley-flash.mtd
 work_dir=$(mktemp -d -t consolekit-emulator.XXXXXX)
 printf 'Work directory %s\n' "$work_dir"
@@ -85,10 +85,10 @@ sha256sum -- "$image"
 "${QEMU_SYSTEM_ARM:-qemu-system-arm}" -machine help
 ```
 
-Keep `work_dir` available in each terminal. Start QEMU in one terminal.
-The HTTPS forward binds to the workstation's loopback address. QEMU
-uses a snapshot of the working flash and writes the guest's serial log
-in the work directory. [QEMU user networking](https://www.qemu.org/docs/master/system/devices/net.html)
+When you open another workstation terminal, set `work_dir` to the path
+printed above. Start QEMU in the first terminal. It forwards HTTPS on the
+workstation's loopback address and writes the guest serial log to the work
+directory. [QEMU user networking](https://www.qemu.org/docs/master/system/devices/net.html)
 
 ```sh
 (
@@ -102,10 +102,9 @@ in the work directory. [QEMU user networking](https://www.qemu.org/docs/master/s
 )
 ```
 
-Once the UNIX socket exists, connect from a second terminal. Sign in with
-the image's authorized test account and verify the guest version, for
-example with `cat /etc/os-release` on OpenBMC. Press Ctrl+] to close
-the serial client.
+Once the Unix socket exists, connect from a second terminal and sign in
+with the image's test account. Verify the guest version with
+`cat /etc/os-release` on OpenBMC. Press Ctrl+] to detach the serial client.
 
 ```sh
 socat STDIO,raw,echo=0,escape=0x1d "UNIX-CONNECT:$work_dir/serial.sock"
@@ -215,11 +214,12 @@ curl --fail --silent --show-error http://127.0.0.1:18083/text | wc -c
 make test-firmware FIRMWARE_PROFILE="$work_dir/emulator.local.yaml"
 ```
 
-Expect Redfish HTTP 200, 401, or 403 with verified TLS and an initially
-empty observer. A complete pass includes KVM authorization, video, exact
-input after reconnect, read-only enforcement, and close evidence. The
-runner ends with `{"check": "firmware-rfb", "outcome": "passed"}`. Restart
-the screen fixture to clear its text between runs.
+The Redfish response should be HTTP 200, 401, or 403 over verified TLS.
+The observer should report zero bytes before the first test. The runner
+checks KVM authorization, video, exact input after reconnect, read-only
+enforcement, and cleanup, then prints
+`{"check": "firmware-rfb", "outcome": "passed"}`. Restart the screen fixture
+between runs to clear its text.
 
 ## Troubleshoot the emulator and interpret the results
 

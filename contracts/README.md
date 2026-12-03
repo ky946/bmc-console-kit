@@ -1,5 +1,8 @@
 # BMC Console Kit v1 interfaces
 
+Use the platform adapter interface to create and close sessions. Use a
+backend plugin to connect the runtime to a BMC or host serial endpoint.
+
 ## Platform adapter
 
 The Kubernetes API is `consolekit.io/v1alpha1`. The installed CRD is the
@@ -9,14 +12,13 @@ entry point in `site.entryPoints` and give it the namespace-scoped producer
 Role. The chart binds its built-in Ironic and inventory producers. A
 separately deployed producer needs its own RoleBinding.
 
-A trusted producer resolves an
-approved platform resource into a canonical target, creates
-`ConsoleSession`, and adds a same-name immutable Secret containing the
-BMC credentials. The Secret carries `consolekit.io/session-secret: "true"`
-and one owner reference to the live session with its API version, kind,
-name and UID. Observe the session's `status.observedGeneration` and
-`status.sessionUID` when checking readiness. The adapter sets
-`desiredState: Closed` for close, and waits for observed cleanup.
+A trusted producer maps the platform resource to a target, creates a
+`ConsoleSession`, and adds an immutable Secret with the same name. Put the
+BMC credentials in the Secret. Add the label
+`consolekit.io/session-secret: "true"` and one owner reference with the live
+session's API version, kind, name, and UID. Check `status.observedGeneration`
+and `status.sessionUID` before treating the session as ready. To close it,
+set `desiredState: Closed` and wait for confirmed cleanup.
 
 The [session client](../bmc_console_kit/core/kube.py) implements the create,
 observe, and close operations. The [Ironic adapter](../bmc_console_kit/integrations/ironic.py)
@@ -28,13 +30,13 @@ points map platform identities to these operations.
 A BMC backend distribution exposes a class in the
 `consolekit.backends.v1` Python entry point group. The class receives an
 approved `Endpoint` and mounted credentials. Its asynchronous `open`
-method returns a connection with `read`, `send` and `close`.
+method returns a connection with `read`, `send`, and `close`.
 Keep imports and constructors free of upstream session or transport
 side effects. The runtime can report confirmed startup failure before
 the first `open()`.
-Declare `UncertainOpen` when a request may have started the remote
-session and cleanup cannot be verified. The boolean returned by
-`close` records the transport-specific closure evidence.
+Raise `UncertainOpen` when a request may have opened the remote session and
+you cannot verify cleanup. Return `True` from `close()` only after
+confirming that the upstream attachment has closed.
 
 Build the plugin alongside the BMC Console Kit runtime in a separate image
 that exposes the `consolekit-runtime` command. The operator supplies
@@ -72,28 +74,16 @@ against the actual emulated endpoint.
    with `contract: v1`. Set the matching binding's `backend` and revision
    `profileRef` in the Helm values and producer configuration. The registry
    key must match the entry-point name in the wheel.
-4. On one approved fixture or lab BMC, verify the session opens, video and
-   input work, disconnect and reconnect succeed, and close returns cleanup
-   evidence. Then verify the deployment's real proxy route and access modes.
+4. Use a fixture or a physical BMC set aside for testing. Verify that the
+   session opens, video and input work, a viewer can reconnect, and the
+   runtime confirms cleanup after close. Repeat through the proxy you plan
+   to deploy and check each access mode you intend to offer.
 
-For a wheel whose dependencies are already in the runtime, this example
-extends the image using uv 0.10.9. If the backend needs additional libraries,
-install their pinned packages in the build stage before the dependency check.
-
-```dockerfile
-ARG CONSOLEKIT_RUNTIME_IMAGE
-FROM ghcr.io/astral-sh/uv:0.10.9 AS uv-tool
-FROM ${CONSOLEKIT_RUNTIME_IMAGE} AS plugin-build
-USER 0
-COPY --from=uv-tool /uv /usr/local/bin/uv
-COPY example_transport-0.1.0-py3-none-any.whl /tmp/
-RUN uv pip install --python /opt/venv/bin/python --no-deps /tmp/example_transport-0.1.0-py3-none-any.whl \
-    && uv pip check --python /opt/venv/bin/python \
-    && /opt/venv/bin/python -c "from bmc_console_kit.core.backend import backend_factory; backend_factory('example')"
-
-FROM ${CONSOLEKIT_RUNTIME_IMAGE}
-COPY --from=plugin-build /opt/venv /opt/venv
-```
+The example Dockerfile installs a wheel whose dependencies are already in
+the runtime and checks that the entry points load. If a backend needs more
+libraries, install their pinned versions before the dependency check.
+[Example Dockerfile](../docs/examples/backend/Dockerfile) and
+[build commands](../docs/operator-guide.md#adopt-a-backend)
 
 Pass the approved base image by digest as `CONSOLEKIT_RUNTIME_IMAGE`.
 Runtime policy permits traffic to the binding's single approved BMC IPv4

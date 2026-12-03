@@ -1,9 +1,9 @@
 # BMC Console Kit with OpenBMC
 
 A KVM-enabled OpenBMC build serves the host screen and accepts keyboard and
-mouse input through `bmcweb`. An administrator working on one machine can open
-the console directly in the OpenBMC web UI. BMC Console Kit adds a way for a site
-portal or operations team to delegate access and manage the console session.
+mouse input through `bmcweb`. BMC Console Kit lets a portal or operations
+team delegate that console using site identity and manage when the session
+opens and closes.
 [OpenBMC bmcweb features](https://github.com/openbmc/bmcweb/blob/master/README.md#features)
 
 ## Operations use cases
@@ -26,12 +26,12 @@ WebSocket over TLS, and deletes the Redfish session during cleanup.
 
 ## Verification
 
-Run the [OpenBMC reference test](firmware.md#required-openbmc-reference-test)
-to exercise the firmware's own `bmcweb` endpoint in QEMU. Verify TLS trust,
-denial of anonymous KVM access, authenticated video, exact input after reconnect,
-read-only enforcement and Redfish session cleanup. To use another image, follow
-the [firmware emulation guide](firmware-emulation.md).
+Run the reference test against the firmware's own `bmcweb` endpoint in QEMU.
+Check TLS trust, rejection of anonymous KVM access, authenticated video,
+exact input after reconnect, read-only enforcement, and Redfish session
+cleanup. [OpenBMC reference test](firmware.md#required-openbmc-reference-test)
+and [emulation with your own image](firmware-emulation.md)
 
-To check the native Ironic path, point a disposable node at the intended
-firmware, obtain a viewer URL through Ironic and exercise it through the site's
-proxy. [Graphical validation guide](verification.md)
+For native Ironic, configure a test node with the intended BMC and firmware.
+Obtain a viewer URL through Ironic and check the session through your proxy.
+[Graphical validation guide](verification.md)

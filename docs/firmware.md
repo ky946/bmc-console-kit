@@ -1,9 +1,9 @@
-# Console qualification
+# Test graphical consoles and firmware
 
-Run the commands from the repository root after the
-[development setup](development.md). Start with the fixture to check the
-browser and runtime. Use the firmware reference to exercise real BMC
-protocols with a controlled host screen.
+Start with the Compose fixture to check stock noVNC and the runtime. Use
+the OpenBMC reference test to exercise a firmware endpoint, or supply your
+own endpoint with a firmware profile. Run host commands from the repository
+root after installing the development tools. [Development setup](development.md)
 
 ## Fixture smoke test
 
@@ -17,7 +17,8 @@ set `CHROMIUM_PATH` to its path and skip the browser download.
 uv run --locked --with playwright python -m playwright install chromium
 docker compose up --build -d
 docker compose ps
-curl --fail --silent --show-error --output /dev/null http://127.0.0.1:16080/vnc.html
+curl --fail --silent --show-error --retry 10 --retry-connrefused \
+  --output /dev/null http://127.0.0.1:16080/vnc.html
 uv run --locked --with playwright python -m tests.browser
 ```
 
@@ -60,11 +61,9 @@ validation.
 
 Use Linux, Go, OpenSSL, curl, uv and a `qemu-system-arm` that supports
 `bletchley-bmc`. Check `qemu-system-arm -machine help` for that model or set
-`QEMU_SYSTEM_ARM` to the path of a compatible binary. QEMU 10.0.13 is one option. The pinned
-[OpenBMC Bletchley build 1802](https://jenkins.openbmc.org/job/latest-master/label=docker-builder,target=bletchley/1802/)
-contains the real bmcweb KVM path. The runner fetches the pinned artifact,
-verifies its SHA-256, pads a disposable working copy to the simulated
-flash size and boots it in snapshot mode.
+`QEMU_SYSTEM_ARM` to a compatible binary. The runner verifies the image's
+SHA-256, pads a working copy to the simulated flash size, and boots it in
+snapshot mode. [Pinned OpenBMC Bletchley image](https://jenkins.openbmc.org/job/latest-master/label=docker-builder,target=bletchley/1802/)
 
 Create a permission-restricted directory containing the upstream
 emulator's `username` and `password` files with one value per file and
@@ -125,7 +124,7 @@ sha256sum -- "$firmware"
 | Starting point | Where to test |
 | --- | --- |
 | BMC boot image for a supported board | Boot a disposable working copy in the vendor-supported emulator or a QEMU machine for that board. |
-| BMC update package | Use the vendor's supported emulator update procedure with a compatible base image, or use a lab BMC already running the requested version. |
+| BMC update package | Follow the vendor's emulator update procedure with a compatible base image, or use a physical BMC set aside for testing that already runs that version. |
 | Host BIOS/UEFI | Boot the firmware on a compatible emulated or physical host. Use a KVM-capable BMC or supported emulator to expose that host screen to BMC Console Kit. |
 
 ### 2. Boot the firmware and confirm HTTPS
@@ -210,8 +209,8 @@ install -m 600 /path/to/test-credentials/password "$work_dir/credentials/passwor
 install -m 600 "$ca_file" "$work_dir/ca.crt"
 ```
 
-Edit the copied profile's `endpoint`, `backend`, and `observationURL`
-for the test. Leave `inputCheck.value` and `inputCheck.expected` at
+Edit `endpoint`, `backend`, and `inputCheck.observationURL` in the copied
+profile. Leave `inputCheck.value` and `inputCheck.expected` at
 `KIT42` for an empty input field. A custom test value must be printable
 ASCII, with one to 16 characters.
 
@@ -247,15 +246,14 @@ test fixture's expected frame format. Restart the controlled screen
 before retrying a write test.
 
 If the board boots without a usable KVM endpoint, record the boot and
-Redfish result and defer console qualification to a compatible target.
+Redfish result. Use a compatible target for the console checks.
 If the KVM stream works but the target lacks an input observer or the
 required framebuffer format, use a [deployed BMC Console Kit viewer](deployment.md#verify-the-installation)
-on the lab target for manual video, keyboard, pointer, reconnect, and
-read-only checks. Record which steps were observed manually. Qualify
-physical recovery actions with the exact hardware and firmware.
+to check video, keyboard, pointer, reconnect, and read-only access by hand.
+Record which checks you ran manually. Test recovery actions on the exact
+hardware and firmware you intend to deploy.
 
-Keep the artifact checksum, firmware and board versions, emulator
-version or lab target type, BMC Console Kit revision, backend, and stage
-results. Redact credentials and session tokens from logs. Stop the
-fixture and emulator when finished, and remove the disposable credentials
-and writable image state.
+Keep the image checksum, board and firmware versions, emulator version if
+used, BMC Console Kit revision, backend, and test results. Redact credentials
+and session tokens from logs. When finished, stop the fixture and emulator
+and remove the disposable credentials and writable image state.
