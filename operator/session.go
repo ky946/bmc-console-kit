@@ -20,7 +20,6 @@ import (
 	core "k8s.io/api/core/v1"
 	network "k8s.io/api/networking/v1"
 	api "k8s.io/apimachinery/pkg/api/errors"
-	quantity "k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -252,11 +251,8 @@ func (r *SessionReconciler) prepare(ctx context.Context, obj *unstructured.Unstr
 			Containers: []core.Container{{
 				Name: "runtime", Image: backend.Image, ImagePullPolicy: core.PullIfNotPresent,
 				Command: []string{"consolekit-runtime"}, Args: args,
-				Resources: core.ResourceRequirements{
-					Requests: core.ResourceList{core.ResourceCPU: quantity.MustParse("50m"), core.ResourceMemory: quantity.MustParse("48Mi")},
-					Limits:   core.ResourceList{core.ResourceCPU: quantity.MustParse("1"), core.ResourceMemory: quantity.MustParse("256Mi")},
-				},
-				Ports: []core.ContainerPort{{Name: portName, ContainerPort: int32(port)}},
+				Resources: *backend.Resources.DeepCopy(),
+				Ports:     []core.ContainerPort{{Name: portName, ContainerPort: int32(port)}},
 				SecurityContext: &core.SecurityContext{
 					AllowPrivilegeEscalation: ptr(false), ReadOnlyRootFilesystem: ptr(true),
 					Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}},

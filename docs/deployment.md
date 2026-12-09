@@ -36,6 +36,8 @@ kubectl get namespace "$namespace" >/dev/null || kubectl create namespace "$name
 1. [Build the images](development.md#build-images). Set `operator.image`,
    each `site.backends.<name>.image`, and `general.image` when enabled to
    the corresponding registry digest. Ensure the cluster can pull them.
+   For per-session CPU and memory settings, see
+   [Configure runtime resources](operator-guide.md#configure-runtime-resources).
 2. Set the binding's source, target, backend profile, and maximum duration.
    Reuse the same `targetRef` for aliases of the same BMC. Set `proxyPeers`
    to match the proxy or gateway Pod that connects to the session Service.

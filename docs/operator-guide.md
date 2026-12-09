@@ -81,7 +81,7 @@ Validate the rendered site policy using the operator binary. Extract
 and save it to `site.local.json`. Run this command using the operator
 image or the local Go checkout. The check uses the same rules as operator
 startup, including target bindings, profile references, proxy peers and
-backend image digests.
+backend image digests and runtime resources.
 
 ```sh
 cd operator
@@ -195,6 +195,34 @@ isolated test environment. For actual BMC firmware use the firmware's
 TLS backend and the [hardware-free firmware guide](firmware-emulation.md).
 Record the checkout revision, runtime and plugin digests, profile, and
 which checks ran successfully.
+
+### Configure runtime resources
+
+Set CPU and memory requests or limits per backend in your Helm values.
+For example, add this block under the existing `site.backends.ami` entry
+to request a quarter CPU and let each runtime use up to two CPUs.
+
+```yaml
+site:
+  backends:
+    ami:
+      resources:
+        requests:
+          cpu: "250m"
+        limits:
+          cpu: "2"
+```
+
+Each omitted field uses its default. The runtime requests `50m` CPU and
+`48Mi` memory and has limits of `1` CPU and `256Mi` memory. Use positive
+Kubernetes quantities and keep each request at or below its effective limit.
+The site preflight checks the merged settings before deployment.
+[Preflight and diagnose](#preflight-and-diagnose)
+
+Apply the updated site values with `helm upgrade`. The chart rolls the
+operator to load the new configuration. Each runtime Pod uses the configured
+resources when the operator creates it. To apply new settings to an active
+session, close the session, wait for `Closed`, then open a new one.
 
 ## Cross-site gateway security
 

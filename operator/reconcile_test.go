@@ -12,7 +12,9 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+	network "k8s.io/api/networking/v1"
 	api "k8s.io/apimachinery/pkg/api/errors"
+	quantity "k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -96,10 +98,24 @@ func TestReconcileWaitsForCredentialsThenStartsOneRuntime(t *testing.T) {
 	obj, site := sessionFixture(t, "inventory", time.Now())
 	backend := Backend{
 		Image: "registry.example.test/transport@sha256:" + strings.Repeat("a", 64), Contract: "v1",
+		Resources: core.ResourceRequirements{
+			Requests: core.ResourceList{core.ResourceCPU: quantity.MustParse("250m")},
+			Limits:   core.ResourceList{core.ResourceCPU: quantity.MustParse("2")},
+		},
 	}
 	site.Backends["example"] = backend
+	site.Entries["inventory"] = Entry{
+		ServiceAccount: "inventory-adapter",
+		Peers: []network.NetworkPolicyPeer{
+			{PodSelector: ptr(selector(map[string]string{"app": "inventory-proxy"}))},
+		},
+	}
 	site.Bindings[0].Backend = "example"
 	site.Bindings[0].KeyPacing = 250
+	site, err := loadSiteFixture(t, site)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := unstructured.SetNestedField(obj.Object, "example", "spec", "backendRef", "name"); err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +165,11 @@ func TestReconcileWaitsForCredentialsThenStartsOneRuntime(t *testing.T) {
 	pod := &pods.Items[0]
 	if len(pod.Spec.Containers) == 0 || pod.Spec.Containers[0].Image != backend.Image {
 		t.Fatalf("runtime should contain the selected image %q", backend.Image)
+	}
+	resources := pod.Spec.Containers[0].Resources
+	if resources.Requests.Cpu().MilliValue() != 250 || resources.Limits.Cpu().MilliValue() != 2000 ||
+		resources.Requests.Memory().Value() != 48<<20 || resources.Limits.Memory().Value() != 256<<20 {
+		t.Fatalf("runtime should use the selected backend resources and default memory, got %+v", resources)
 	}
 	var config core.ConfigMap
 	if err := kube.Get(ctx, client.ObjectKeyFromObject(pod), &config); err != nil {

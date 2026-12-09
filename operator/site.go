@@ -11,7 +11,9 @@ import (
 	"regexp"
 	"strings"
 
+	core "k8s.io/api/core/v1"
 	network "k8s.io/api/networking/v1"
+	quantity "k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -49,8 +51,9 @@ type Binding struct {
 }
 
 type Backend struct {
-	Image    string `json:"image"`
-	Contract string `json:"contract"`
+	Image     string                    `json:"image"`
+	Contract  string                    `json:"contract"`
+	Resources core.ResourceRequirements `json:"resources,omitempty"`
 }
 
 type Entry struct {
@@ -90,6 +93,39 @@ func consoleType(value string) string {
 	return value
 }
 
+func runtimeResources(overrides core.ResourceRequirements) (core.ResourceRequirements, error) {
+	if len(overrides.Claims) > 0 {
+		return core.ResourceRequirements{}, fmt.Errorf("resource claims are unsupported")
+	}
+	resources := core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: quantity.MustParse("50m"), core.ResourceMemory: quantity.MustParse("48Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: quantity.MustParse("1"), core.ResourceMemory: quantity.MustParse("256Mi")},
+	}
+	for _, group := range []struct {
+		name                string
+		overrides, defaults core.ResourceList
+	}{
+		{"requests", overrides.Requests, resources.Requests},
+		{"limits", overrides.Limits, resources.Limits},
+	} {
+		for name, value := range group.overrides {
+			if _, exists := group.defaults[name]; !exists {
+				return core.ResourceRequirements{}, fmt.Errorf("unsupported %s resource %q", group.name, name)
+			}
+			if value.Sign() <= 0 {
+				return core.ResourceRequirements{}, fmt.Errorf("%s.%s must be greater than zero", group.name, name)
+			}
+			group.defaults[name] = value
+		}
+	}
+	for name, request := range resources.Requests {
+		if request.Cmp(resources.Limits[name]) > 0 {
+			return core.ResourceRequirements{}, fmt.Errorf("requests.%s exceeds limits.%s", name, name)
+		}
+	}
+	return resources, nil
+}
+
 func loadSite(path string) (Site, error) {
 	var site Site
 	config, err := os.Open(path)
@@ -101,6 +137,14 @@ func loadSite(path string) (Site, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&site); err != nil {
 		return site, err
+	}
+	for name, backend := range site.Backends {
+		resources, err := runtimeResources(backend.Resources)
+		if err != nil {
+			return Site{}, fmt.Errorf("backend %q resources: %w", name, err)
+		}
+		backend.Resources = resources
+		site.Backends[name] = backend
 	}
 	type route struct {
 		address  netip.Addr
